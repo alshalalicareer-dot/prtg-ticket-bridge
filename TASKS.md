@@ -18,7 +18,7 @@
 ## M0 - Foundations
 
 - [x] Project scaffold: `package.json`, TypeScript strict, ESLint, Prettier, Vitest, `.gitignore`, `.editorconfig`
-- [ ] Git repository and CI (lint, type check, test, `npm audit`) - blocked: git not installed; CI platform not decided
+- [x] Git repository and CI (GitHub Actions: lint, type check, format, test, `npm audit`)
 - [x] Config loading and validation (`BRIDGE_*` env vars, fail fast)
 - [x] Structured JSON logging with token redaction and request IDs
 - [x] `GET /healthz` (liveness check is pluggable; database check is added in M1)
