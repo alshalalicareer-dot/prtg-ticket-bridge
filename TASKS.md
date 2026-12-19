@@ -1,0 +1,80 @@
+# Implementation Backlog
+
+## Decided
+
+- [x] Stack: Node.js 24 LTS + TypeScript + Fastify + SQLite (2026-12-19)
+- [x] Ticketing system: in-house (Node.js / Next.js), owned by our team
+- [x] Reliability: store-then-process (inbox + background worker with retries) instead of returning 502
+
+## Open Decisions (blockers)
+
+- [ ] Ticketing team agrees to API requirements R1-R6 (`docs/ticketing-adapter.md`); API details and test environment
+- [ ] Ticket fields: priority, category, assignment group for switch outages
+- [ ] Hosting location for the API (VM, container, which network)
+- [ ] Keep PRTG email alerts on in parallel during pilot? (recommended: yes)
+- [ ] Confirm placeholder names in the installed PRTG's notification help
+- [ ] Confirm PRTG 2012 can complete a TLS handshake with the reverse proxy
+
+## M0 - Foundations
+
+- [x] Project scaffold: `package.json`, TypeScript strict, ESLint, Prettier, Vitest, `.gitignore`, `.editorconfig`
+- [ ] Git repository and CI (lint, type check, test, `npm audit`) - blocked: git not installed; CI platform not decided
+- [x] Config loading and validation (`BRIDGE_*` env vars, fail fast)
+- [x] Structured JSON logging with token redaction and request IDs
+- [x] `GET /healthz` (liveness check is pluggable; database check is added in M1)
+- [x] Graceful shutdown (stop accepting, then exit; closing the worker and DB is added when they exist)
+
+## M1 - Core API
+
+- [ ] `POST /api/v1/prtg/alerts` accepting form-encoded and JSON (and GET fallback)
+- [ ] Token validation (constant time, two tokens for rotation) + IP allowlist with trusted-proxy handling
+- [ ] Payload validation: lengths, digits-only IDs, unreplaced placeholder detection, body limit
+- [ ] SQLite migrations: `events` inbox and `alerts` state tables
+- [ ] Inbox insert with dedupe key; reply 202 with `event_id`
+
+## M2 - Processing
+
+- [ ] `AlertProcessor` state machine (create / update / resolve / reopen / ignore) with injected `Clock`
+- [ ] Outbox worker: per-sensor ordering, leases, exponential backoff, `DEAD` after max attempts
+- [ ] `GET /healthz/queue`
+- [ ] Retention purge of processed events
+- [ ] Ops scripts: `events:requeue`, `events:discard`
+- [ ] Ticket templates (title, description, comments) with escaping
+
+## M3 - Ticketing adapter
+
+- [ ] `TicketAdapter` port + `FakeTicketAdapter`
+- [ ] `InHouseTicketAdapter` (create, comment, resolve, reopen, findOpen) with timeout and typed retryable errors
+
+## M4 - Tests
+
+- [ ] Unit tests: state machine (all transitions), worker and inbox cases
+- [ ] API tests: auth, validation, duplicates, token never in logs
+- [ ] Integration test against the ticketing test environment
+
+## M5 - Deploy and PRTG setup
+
+- [ ] Container image (non-root, read-only root file system, data volume)
+- [ ] Deploy behind HTTPS reverse proxy (no query strings in access logs); firewall allows only the PRTG server
+- [ ] Infrastructure creates notifications and triggers (`docs/prtg-setup.md`)
+- [ ] Dependencies configured so downstream switches pause when the uplink is down
+- [ ] PRTG HTTP sensors on `/healthz` and `/healthz/queue`
+
+## M6 - Pilot
+
+- [ ] Enable on 2-3 switches; deliberate outage test
+- [ ] Verify create, repeat update, recovery resolve, flap reopen, ticketing-outage recovery
+- [ ] Review noise and ticket quality for 2-4 weeks
+
+## M7 - Phase 1 rollout
+
+- [ ] Apply to all switches via group inheritance
+- [ ] Decide next alert type (post-review)
+
+## Later (not Phase 1)
+
+- Reconciliation job (compare open tickets vs PRTG down sensors via PRTG API)
+- Read-only status dashboard (Next.js, using the ticketing system's design system)
+- Postgres + multiple instances for high availability
+- Other sensor/device types
+- Escalation and paging
