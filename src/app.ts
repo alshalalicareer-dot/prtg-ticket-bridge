@@ -1,13 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController, type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
-import { errorBody, statusOf } from './http/errors.ts';
+import type { Config } from './config.ts';
+import { errorBody, HttpError, statusOf } from './http/errors.ts';
+import { registerAlertRoutes } from './http/routes/alerts.ts';
 import { registerHealthRoutes, type LivenessCheck } from './http/routes/health.ts';
+import { createIpAllowlist, createTokenVerifier } from './http/security.ts';
+import type { Clock } from './ports/clock.ts';
+import type { EventInbox } from './ports/event-inbox.ts';
+
+/** Maximum request body (docs/api-spec.md). */
+export const BODY_LIMIT_BYTES = 16 * 1024;
 
 export interface AppDependencies {
+  readonly config: Pick<Config, 'server' | 'security'>;
   readonly logger: Logger;
-  /** Liveness probe for /healthz. Defaults to "healthy" until the database exists (M1). */
-  readonly checkLiveness?: LivenessCheck;
+  readonly inbox: EventInbox;
+  readonly clock: Clock;
+  readonly checkLiveness: LivenessCheck;
 }
 
 /** Builds the HTTP application without listening, so tests can use inject(). */
@@ -20,10 +30,31 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     // Never adopt a caller-supplied request id: it would let callers forge log correlation.
     requestIdHeader: false,
     logController: new LogController({ requestIdLogLabel: 'request_id' }),
+    bodyLimit: BODY_LIMIT_BYTES,
+    // X-Forwarded-For is honoured only when the direct peer is our reverse proxy.
+    trustProxy: deps.config.server.trustedProxy ?? false,
+    // A HEAD request would run the GET alert handler and store an event.
+    exposeHeadRoutes: false,
   });
+
+  // Accepted bodies: JSON (built in) and form-encoded. Nothing else, so text/plain gets 415.
+  app.removeContentTypeParser('text/plain');
+  app.addContentTypeParser(
+    'application/x-www-form-urlencoded',
+    { parseAs: 'string' },
+    (_request, body, done) => {
+      done(null, Object.fromEntries(new URLSearchParams(body.toString())));
+    },
+  );
+
+  const isAllowed = createIpAllowlist(deps.config.security.allowedIps);
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('x-request-id', request.id);
+    if (!isAllowed(request.ip)) {
+      request.log.warn({ remote_address: request.ip }, 'source IP not allowed');
+      throw new HttpError(403);
+    }
   });
 
   app.setErrorHandler(async (error, request, reply) => {
@@ -31,16 +62,23 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     if (status >= 500) {
       request.log.error({ err: error }, 'request failed');
     } else {
-      request.log.info({ status_code: status, code: codeOf(error) }, 'request rejected');
+      const level = status === 401 || status === 403 ? 'warn' : 'info';
+      request.log[level]({ status_code: status, code: codeOf(error) }, 'request rejected');
     }
-    return reply.code(status).send(errorBody(status, request.id));
+    const publicMessage = error instanceof HttpError ? error.publicMessage : undefined;
+    return reply.code(status).send(errorBody(status, request.id, publicMessage));
   });
 
   app.setNotFoundHandler(async (request, reply) => {
     return reply.code(404).send(errorBody(404, request.id));
   });
 
-  registerHealthRoutes(app, { checkLiveness: deps.checkLiveness ?? (() => Promise.resolve(true)) });
+  registerHealthRoutes(app, { checkLiveness: deps.checkLiveness });
+  registerAlertRoutes(app, {
+    verifyToken: createTokenVerifier(deps.config.security.tokens),
+    inbox: deps.inbox,
+    clock: deps.clock,
+  });
 
   return app;
 }

@@ -1,6 +1,18 @@
 import { Writable } from 'node:stream';
+import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
+import { buildApp } from '../src/app.ts';
+import { loadConfig } from '../src/config.ts';
+import {
+  IN_MEMORY,
+  openDatabase,
+  pingDatabase,
+  type SqliteDatabase,
+} from '../src/infra/db/connection.ts';
+import { SqliteEventInbox } from '../src/infra/db/sqlite-event-inbox.ts';
 import { createLogger } from '../src/logger.ts';
+import type { Clock } from '../src/ports/clock.ts';
+import type { EventInbox } from '../src/ports/event-inbox.ts';
 
 export const TEST_TOKEN = 'test-token-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 export const TEST_TOKEN_NEXT = 'test-token-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -46,4 +58,44 @@ export function captureLogger(
       .filter((line) => line.length > 0)
       .map((line) => JSON.parse(line) as Record<string, unknown>);
   return { logger, output, lines };
+}
+
+export const FIXED_NOW = new Date('2026-12-19T10:00:00.000Z');
+export const fixedClock: Clock = { now: () => FIXED_NOW };
+
+/** Source address used by inject() unless a test overrides it. */
+export const ALLOWED_IP = '127.0.0.1';
+
+export interface TestAppOptions {
+  readonly env?: Record<string, string | undefined>;
+  /** Replaces the SQLite inbox, e.g. to simulate a write failure. */
+  readonly inbox?: EventInbox;
+  /** Replaces the database ping used by /healthz. */
+  readonly checkLiveness?: () => Promise<boolean>;
+}
+
+export interface TestApp {
+  readonly app: FastifyInstance;
+  readonly db: SqliteDatabase;
+  readonly log: CapturedLogger;
+  readonly close: () => Promise<void>;
+}
+
+/** The real app on an in-memory database, allowlisting the inject() default address. */
+export function buildTestApp(options: TestAppOptions = {}): TestApp {
+  const config = loadConfig({ ...validEnv(), BRIDGE_ALLOWED_IPS: ALLOWED_IP, ...options.env });
+  const db = openDatabase(IN_MEMORY);
+  const log = captureLogger();
+  const app = buildApp({
+    config,
+    logger: log.logger,
+    inbox: options.inbox ?? new SqliteEventInbox(db),
+    clock: fixedClock,
+    checkLiveness: options.checkLiveness ?? (() => Promise.resolve(pingDatabase(db))),
+  });
+  const close = async (): Promise<void> => {
+    await app.close();
+    if (db.open) db.close();
+  };
+  return { app, db, log, close };
 }

@@ -1,22 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
-import { buildApp, type AppDependencies } from '../../src/app.ts';
-import { captureLogger, TEST_TOKEN } from '../helpers.ts';
+import { buildTestApp, TEST_TOKEN, type TestApp } from '../helpers.ts';
 
-let app: FastifyInstance | undefined;
+let current: TestApp | undefined;
 
-function setup(deps: Partial<AppDependencies> = {}): {
-  app: FastifyInstance;
-  log: ReturnType<typeof captureLogger>;
-} {
-  const log = captureLogger();
-  app = buildApp({ logger: log.logger, ...deps });
-  return { app, log };
+function setup(...args: Parameters<typeof buildTestApp>): TestApp {
+  current = buildTestApp(...args);
+  return current;
 }
 
 afterEach(async () => {
-  await app?.close();
-  app = undefined;
+  await current?.close();
+  current = undefined;
 });
 
 describe('GET /healthz', () => {
@@ -29,8 +23,9 @@ describe('GET /healthz', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('returns 503 when the liveness check reports unhealthy', async () => {
-    const { app } = setup({ checkLiveness: () => Promise.resolve(false) });
+  it('returns 503 when the database does not answer', async () => {
+    const { app, db } = setup();
+    db.close();
     const res = await app.inject({ method: 'GET', url: '/healthz' });
 
     expect(res.statusCode).toBe(503);
@@ -46,6 +41,20 @@ describe('GET /healthz', () => {
     expect(res.statusCode).toBe(503);
     expect(res.body).not.toContain('database');
     expect(log.lines().some((l) => l['message'] === 'liveness check failed')).toBe(true);
+  });
+
+  it('is subject to the IP allowlist', async () => {
+    const { app } = setup();
+    const res = await app.inject({ method: 'GET', url: '/healthz', remoteAddress: '10.9.9.9' });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ error: 'forbidden' });
+  });
+
+  it('does not answer HEAD (no implicit HEAD routes)', async () => {
+    const { app } = setup();
+    const res = await app.inject({ method: 'HEAD', url: '/healthz' });
+    expect(res.statusCode).toBe(404);
   });
 });
 
@@ -71,6 +80,12 @@ describe('request ids', () => {
       headers: { 'x-request-id': 'forged-id' },
     });
     expect(res.headers['x-request-id']).not.toBe('forged-id');
+  });
+
+  it('sets X-Request-Id on rejected requests too', async () => {
+    const { app } = setup();
+    const res = await app.inject({ method: 'GET', url: '/healthz', remoteAddress: '10.9.9.9' });
+    expect(res.headers['x-request-id']).toMatch(/^req-/);
   });
 });
 

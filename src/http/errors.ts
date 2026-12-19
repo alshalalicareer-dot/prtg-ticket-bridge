@@ -5,6 +5,22 @@ export interface ErrorBody {
   readonly request_id: string;
 }
 
+/**
+ * An error raised deliberately by our own code. Its public message is shown to the caller,
+ * so it must never contain request values, secrets or internals.
+ */
+export class HttpError extends Error {
+  readonly statusCode: number;
+  readonly publicMessage: string | undefined;
+
+  constructor(statusCode: number, publicMessage?: string) {
+    super(publicMessage ?? `HTTP ${String(statusCode)}`);
+    this.name = 'HttpError';
+    this.statusCode = statusCode;
+    this.publicMessage = publicMessage;
+  }
+}
+
 const KNOWN: Readonly<Record<number, { error: string; message: string }>> = {
   400: { error: 'invalid_parameter', message: 'Invalid request' },
   401: { error: 'unauthorized', message: 'Unauthorized' },
@@ -16,16 +32,22 @@ const KNOWN: Readonly<Record<number, { error: string; message: string }>> = {
 };
 
 /**
- * Maps a status code to a fixed, safe error body.
- * Framework error messages are never passed through: they can quote request content.
+ * Maps a status code to a safe error body. Only a message from our own HttpError is used;
+ * framework error messages are never passed through, as they can quote request content.
  */
-export function errorBody(statusCode: number, requestId: string): ErrorBody {
-  const known = KNOWN[statusCode];
-  if (known) return { ...known, request_id: requestId };
-  if (statusCode >= 400 && statusCode < 500) {
-    return { error: 'bad_request', message: 'Bad request', request_id: requestId };
-  }
-  return { error: 'internal_error', message: 'Internal server error', request_id: requestId };
+export function errorBody(
+  statusCode: number,
+  requestId: string,
+  publicMessage?: string,
+): ErrorBody {
+  const known = KNOWN[statusCode] ?? fallbackFor(statusCode);
+  return { error: known.error, message: publicMessage ?? known.message, request_id: requestId };
+}
+
+function fallbackFor(statusCode: number): { error: string; message: string } {
+  return statusCode >= 400 && statusCode < 500
+    ? { error: 'bad_request', message: 'Bad request' }
+    : { error: 'internal_error', message: 'Internal server error' };
 }
 
 /** Normalises any thrown value to an HTTP status code. */

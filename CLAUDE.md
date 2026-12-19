@@ -34,6 +34,7 @@ src/
     schemas.ts              payload schemas
   domain/
     types.ts                AlertEvent, AlertState, Outcome
+    dedupe.ts               inbox dedupe key
     alert-processor.ts      state machine; depends only on ports
     templates.ts            ticket title/description/comment text
   ports/
@@ -43,7 +44,7 @@ src/
     clock.ts
   infra/
     db/connection.ts
-    db/migrations/NNN_*.sql
+    db/migrations/NNN_*.ts  SQL as TS modules (ships in the build, no copy step)
     db/sqlite-alert-repository.ts
     db/sqlite-event-inbox.ts
     worker.ts               outbox worker: ordering, leases, backoff

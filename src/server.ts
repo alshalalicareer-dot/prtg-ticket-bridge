@@ -1,6 +1,9 @@
 import { buildApp } from './app.ts';
 import { ConfigError, loadConfig, secretsOf } from './config.ts';
+import { openDatabase, pingDatabase, type SqliteDatabase } from './infra/db/connection.ts';
+import { SqliteEventInbox } from './infra/db/sqlite-event-inbox.ts';
 import { createLogger } from './logger.ts';
+import { systemClock } from './ports/clock.ts';
 import { registerGracefulShutdown } from './shutdown.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -20,10 +23,31 @@ async function main(): Promise<void> {
   }
 
   const logger = createLogger({ level: config.log.level, secrets: secretsOf(config) });
-  const app = buildApp({ logger });
+
+  let db: SqliteDatabase;
+  try {
+    db = openDatabase(config.db.path);
+  } catch (err: unknown) {
+    logger.fatal({ err }, 'failed to open database');
+    process.exitCode = 1;
+    return;
+  }
+
+  const app = buildApp({
+    config,
+    logger,
+    inbox: new SqliteEventInbox(db),
+    clock: systemClock,
+    checkLiveness: () => Promise.resolve(pingDatabase(db)),
+  });
 
   registerGracefulShutdown({
-    target: app,
+    target: {
+      close: async () => {
+        await app.close();
+        db.close();
+      },
+    },
     logger,
     signals: process,
     signalNames: ['SIGINT', 'SIGTERM'],
@@ -35,6 +59,7 @@ async function main(): Promise<void> {
     await app.listen({ host: config.server.host, port: config.server.port });
   } catch (err: unknown) {
     logger.fatal({ err }, 'failed to start');
+    db.close();
     process.exitCode = 1;
   }
 }
