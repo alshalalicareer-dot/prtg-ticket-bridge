@@ -6,24 +6,27 @@
 2. Create a persistent volume for the SQLite file. The rest of the file system can be read-only.
 3. Set the environment variables:
 
-| Variable                      | Required | Default              | Purpose                                                                     |
-| ----------------------------- | -------- | -------------------- | --------------------------------------------------------------------------- |
-| `BRIDGE_TOKEN`                | yes      | -                    | Shared secret (min. 32 random characters)                                   |
-| `BRIDGE_TOKEN_NEXT`           | no       | -                    | Second accepted token, used during rotation                                 |
-| `BRIDGE_ALLOWED_IPS`          | yes      | -                    | Comma-separated IPs/CIDRs: the PRTG server (and monitoring)                 |
-| `BRIDGE_TRUSTED_PROXY`        | no       | -                    | IP of the reverse proxy; only then is `X-Forwarded-For` used                |
-| `BRIDGE_HOST` / `BRIDGE_PORT` | no       | `127.0.0.1` / `8080` | Listen address; keep it on localhost behind the proxy                       |
-| `BRIDGE_DB_PATH`              | yes      | -                    | SQLite file on the persistent volume                                        |
-| `BRIDGE_DEBOUNCE_SECONDS`     | no       | `120`                | Flap window                                                                 |
-| `BRIDGE_WORKER_MAX_ATTEMPTS`  | no       | `10`                 | Retries before an event goes `DEAD`                                         |
-| `BRIDGE_QUEUE_STALE_SECONDS`  | no       | `600`                | `/healthz/queue` turns 503 when the oldest pending event is older than this |
-| `BRIDGE_EVENT_RETENTION_DAYS` | no       | `30`                 | Purge age for processed events                                              |
-| `BRIDGE_LOG_LEVEL`            | no       | `info`               |                                                                             |
-| `BRIDGE_PRTG_BASE_URL`        | yes      | -                    | For the "Open in PRTG" link in tickets                                      |
-| `BRIDGE_TICKETING_BASE_URL`   | yes      | -                    | In-house ticketing API                                                      |
-| `BRIDGE_TICKETING_API_KEY`    | yes      | -                    | Service account credential                                                  |
-| `BRIDGE_TICKETING_QUEUE`      | yes      | -                    | Target queue / project                                                      |
-| `BRIDGE_TICKETING_TIMEOUT_MS` | no       | `10000`              | Per call                                                                    |
+| Variable                         | Required | Default              | Purpose                                                                     |
+| -------------------------------- | -------- | -------------------- | --------------------------------------------------------------------------- |
+| `BRIDGE_TOKEN`                   | yes      | -                    | Shared secret (min. 32 random characters)                                   |
+| `BRIDGE_TOKEN_NEXT`              | no       | -                    | Second accepted token, used during rotation                                 |
+| `BRIDGE_ALLOWED_IPS`             | yes      | -                    | Comma-separated IPs/CIDRs: the PRTG server (and monitoring)                 |
+| `BRIDGE_TRUSTED_PROXY`           | no       | -                    | IP of the reverse proxy; only then is `X-Forwarded-For` used                |
+| `BRIDGE_HOST` / `BRIDGE_PORT`    | no       | `127.0.0.1` / `8080` | Listen address; keep it on localhost behind the proxy                       |
+| `BRIDGE_DB_PATH`                 | yes      | -                    | SQLite file on the persistent volume                                        |
+| `BRIDGE_DEBOUNCE_SECONDS`        | no       | `120`                | Flap window                                                                 |
+| `BRIDGE_WORKER_MAX_ATTEMPTS`     | no       | `12`                 | Retries before an event goes `DEAD`                                         |
+| `BRIDGE_QUEUE_STALE_SECONDS`     | no       | `600`                | `/healthz/queue` turns 503 when the oldest pending event is older than this |
+| `BRIDGE_EVENT_RETENTION_DAYS`    | no       | `30`                 | Purge age for processed events                                              |
+| `BRIDGE_LOG_LEVEL`               | no       | `info`               |                                                                             |
+| `BRIDGE_PRTG_BASE_URL`           | yes      | -                    | For the "Open in PRTG" link in tickets                                      |
+| `BRIDGE_TICKETING_BASE_URL`      | yes      | -                    | In-house ticketing API                                                      |
+| `BRIDGE_TICKETING_API_KEY`       | yes      | -                    | Service account credential                                                  |
+| `BRIDGE_TICKETING_QUEUE`         | yes      | -                    | Target queue / project                                                      |
+| `BRIDGE_TICKETING_TIMEOUT_MS`    | no       | `10000`              | Per call                                                                    |
+| `BRIDGE_TICKET_PRIORITY`         | no       | `High`               | Priority of new tickets (placeholder until decided)                         |
+| `BRIDGE_TICKET_CATEGORY`         | no       | `Network`            | Category of new tickets (placeholder until decided)                         |
+| `BRIDGE_TICKET_ASSIGNMENT_GROUP` | no       | `Network Operations` | Assignment group of new tickets (placeholder until decided)                 |
 
 Generate a token with: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
 
@@ -62,7 +65,7 @@ An event goes `DEAD` after all retries fail or after a non-retryable ticketing e
 
 1. Find them: `sqlite3 $BRIDGE_DB_PATH "SELECT id, sensor_id, event, attempts, last_error FROM events WHERE status='DEAD';"`
 2. Fix the cause (credentials, ticketing outage, bad field mapping).
-3. Requeue: `npm run events:requeue -- <event_id>` (or `--all-dead`). The worker processes them in order.
+3. Requeue: `npm run events:requeue -- <event_id>` (or `--all-dead`). The worker processes them in order. The scripts run from the build output, so run `npm run build` once first, and run them with the same `BRIDGE_*` environment as the service.
 4. If an event is no longer relevant (the device recovered long ago): `npm run events:discard -- <event_id>`, and handle the ticket manually.
 
 ## Manual recovery

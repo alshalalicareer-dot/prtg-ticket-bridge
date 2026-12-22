@@ -99,6 +99,8 @@ Processing health, for a PRTG HTTP sensor. Returns `503` when:
 { "status": "ok", "pending": 0, "dead": 0, "oldest_pending_seconds": 0 }
 ```
 
+When a limit above is exceeded the same body is returned with `"status": "degraded"`. If the queue cannot be read at all the answer is `503 {"status":"unavailable"}`.
+
 Both health endpoints are subject to the IP allowlist and need no token. They return counts only, never alert content.
 
 ## Example calls

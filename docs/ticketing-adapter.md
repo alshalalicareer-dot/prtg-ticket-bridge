@@ -118,6 +118,10 @@ Durations are written as `1 h 12 min`, `4 min 30 s`.
 - Rendering format of descriptions (HTML / Markdown / plain):
 - Rate limits / quirks:
 
+### Open question: escaping
+
+The bridge currently HTML-escapes every PRTG value (`& < > " '`) and turns control characters into spaces. That is safe whatever the renderer, but a plain-text view would show `&amp;` instead of `&`. **Ticketing team: how are ticket titles and descriptions rendered?** If plain text only, we can drop the HTML escaping. If Markdown or HTML, tell us whether raw HTML is allowed and whether titles are escaped on your side too (to avoid escaping twice).
+
 ## Error handling
 
 - Timeout: 10 s per call (`BRIDGE_TICKETING_TIMEOUT_MS`). This no longer affects PRTG, since the worker runs in the background.

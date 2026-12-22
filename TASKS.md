@@ -34,12 +34,12 @@
 
 ## M2 - Processing
 
-- [ ] `AlertProcessor` state machine (create / update / resolve / reopen / ignore) with injected `Clock`
-- [ ] Outbox worker: per-sensor ordering, leases, exponential backoff, `DEAD` after max attempts
-- [ ] `GET /healthz/queue`
-- [ ] Retention purge of processed events
-- [ ] Ops scripts: `events:requeue`, `events:discard`
-- [ ] Ticket templates (title, description, comments) with escaping
+- [x] `AlertProcessor` state machine (create / update / resolve / reopen / ignore); time comes from the event's receive time, so tests need no clock inside the processor (the worker uses the injected `Clock`)
+- [x] Outbox worker: per-sensor ordering, leases, exponential backoff, `DEAD` after max attempts (started from `server.ts` in M3, once a real adapter exists)
+- [x] `GET /healthz/queue`
+- [x] Retention purge of processed events
+- [x] Ops scripts: `events:requeue`, `events:discard` (run from `dist/`: `npm run build` first)
+- [x] Ticket templates (title, description, comments) with escaping
 
 ## M3 - Ticketing adapter
 

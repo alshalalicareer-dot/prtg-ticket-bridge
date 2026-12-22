@@ -22,6 +22,10 @@ Out of scope for Phase 1: other sensor types, other device classes, escalation/p
 - Auth therefore uses a shared token in the POST body + IP allowlist + HTTPS where possible
 - Because PRTG never retries, the bridge stores every alert first and does the ticketing work in the background with its own retries
 
+## Development notes
+
+- Run `npm run check` and `npm test` from **PowerShell**, not Git Bash. Under Git Bash Vitest fails with "Vitest failed to find the current suite" (the drive-letter path is loaded twice).
+
 ## Stack
 
 | Concern         | Choice                                         |

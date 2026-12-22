@@ -68,8 +68,9 @@ States: `NONE` (no row), `OPEN`, `RESOLVED`.
 
 - **Ordering.** Events for the same sensor are processed strictly in the order received. The worker never starts a sensor's later event while an earlier one is unfinished. This also removes the race where two simultaneous `down` deliveries could create two tickets.
 - **Concurrency.** Phase 1 runs one worker that processes one event at a time. Switch outages are infrequent; even a 50-switch storm finishes in seconds.
-- **Retries.** Exponential backoff (default 5 s doubling, capped at 5 min) up to `BRIDGE_WORKER_MAX_ATTEMPTS` (default 10, about 30 min total). Then the event is `DEAD`. Events after a dead event for the same sensor continue, so one bad event never blocks a sensor forever.
+- **Retries.** Exponential backoff (default 5 s doubling, capped at 5 min) up to `BRIDGE_WORKER_MAX_ATTEMPTS` (default 12; the waits add up to about 30 min). Then the event is `DEAD`. Events after a dead event for the same sensor continue, so one bad event never blocks a sensor forever.
 - **Crash safety.** An event left `PROCESSING` by a crash is reclaimed after a lease timeout. Ticket creation is made safe to repeat by the ticketing system's external key (see `ticketing-adapter.md`), so a crash between "ticket created" and "state saved" never produces a duplicate.
+- **Known limitation: two writes per event.** After the ticketing call, the worker saves the sensor state and then marks the event `DONE`. These are two separate SQLite writes, not one transaction. A crash between them makes the event run again: at worst one extra comment, or a `repeat_count` one too high. It can never create a second ticket, because ticket creation is guarded by the external key and `findOpen`. Accepted for Phase 1; a unit of work spanning both writes would remove it.
 - **Single instance.** SQLite means one running copy of the service. This is a deliberate Phase 1 trade-off. High availability later means switching the repository and inbox to Postgres behind the same interfaces.
 
 ## Deduplication

@@ -22,7 +22,7 @@ describe('loadConfig', () => {
       db: { path: './data/test.db' },
       processing: {
         debounceSeconds: 120,
-        workerMaxAttempts: 10,
+        workerMaxAttempts: 12,
         queueStaleSeconds: 600,
         eventRetentionDays: 30,
       },
@@ -34,6 +34,22 @@ describe('loadConfig', () => {
         queue: 'NETWORK',
         timeoutMs: 10_000,
       },
+      ticket: { priority: 'High', category: 'Network', assignmentGroup: 'Network Operations' },
+    });
+  });
+
+  it('reads the ticket routing fields from the environment', () => {
+    const config = loadConfig({
+      ...validEnv(),
+      BRIDGE_TICKET_PRIORITY: 'P2',
+      BRIDGE_TICKET_CATEGORY: 'Infrastructure',
+      BRIDGE_TICKET_ASSIGNMENT_GROUP: 'NetOps',
+    });
+
+    expect(config.ticket).toEqual({
+      priority: 'P2',
+      category: 'Infrastructure',
+      assignmentGroup: 'NetOps',
     });
   });
 

@@ -8,14 +8,16 @@ import { registerHealthRoutes, type LivenessCheck } from './http/routes/health.t
 import { createIpAllowlist, createTokenVerifier } from './http/security.ts';
 import type { Clock } from './ports/clock.ts';
 import type { EventInbox } from './ports/event-inbox.ts';
+import type { EventQueue } from './ports/event-queue.ts';
 
 /** Maximum request body (docs/api-spec.md). */
 export const BODY_LIMIT_BYTES = 16 * 1024;
 
 export interface AppDependencies {
-  readonly config: Pick<Config, 'server' | 'security'>;
+  readonly config: Pick<Config, 'server' | 'security' | 'processing'>;
   readonly logger: Logger;
   readonly inbox: EventInbox;
+  readonly queue: Pick<EventQueue, 'stats'>;
   readonly clock: Clock;
   readonly checkLiveness: LivenessCheck;
 }
@@ -73,7 +75,12 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     return reply.code(404).send(errorBody(404, request.id));
   });
 
-  registerHealthRoutes(app, { checkLiveness: deps.checkLiveness });
+  registerHealthRoutes(app, {
+    checkLiveness: deps.checkLiveness,
+    queueStats: () => deps.queue.stats(),
+    queueStaleSeconds: deps.config.processing.queueStaleSeconds,
+    clock: deps.clock,
+  });
   registerAlertRoutes(app, {
     verifyToken: createTokenVerifier(deps.config.security.tokens),
     inbox: deps.inbox,

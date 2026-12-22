@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
+import type { AlertEvent } from '../src/domain/types.ts';
 import {
   IN_MEMORY,
   openDatabase,
@@ -13,6 +14,7 @@ import { SqliteEventInbox } from '../src/infra/db/sqlite-event-inbox.ts';
 import { createLogger } from '../src/logger.ts';
 import type { Clock } from '../src/ports/clock.ts';
 import type { EventInbox } from '../src/ports/event-inbox.ts';
+import type { EventQueue } from '../src/ports/event-queue.ts';
 
 export const TEST_TOKEN = 'test-token-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 export const TEST_TOKEN_NEXT = 'test-token-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -63,6 +65,37 @@ export function captureLogger(
 export const FIXED_NOW = new Date('2026-12-19T10:00:00.000Z');
 export const fixedClock: Clock = { now: () => FIXED_NOW };
 
+/** A clock tests can move forward. */
+export class MutableClock implements Clock {
+  private current: Date;
+
+  constructor(start: Date = FIXED_NOW) {
+    this.current = start;
+  }
+
+  now(): Date {
+    return this.current;
+  }
+
+  advance(milliseconds: number): void {
+    this.current = new Date(this.current.getTime() + milliseconds);
+  }
+}
+
+/** A valid down alert for sensor 2041; override fields per test. */
+export function makeAlert(overrides: Partial<AlertEvent> = {}): AlertEvent {
+  return {
+    event: 'down',
+    sensorId: '2041',
+    deviceId: '2040',
+    deviceName: 'SW-HQ-01',
+    host: '10.1.1.5',
+    sensorName: 'Ping',
+    message: 'Ping timeout',
+    ...overrides,
+  };
+}
+
 /** Source address used by inject() unless a test overrides it. */
 export const ALLOWED_IP = '127.0.0.1';
 
@@ -70,6 +103,10 @@ export interface TestAppOptions {
   readonly env?: Record<string, string | undefined>;
   /** Replaces the SQLite inbox, e.g. to simulate a write failure. */
   readonly inbox?: EventInbox;
+  /** Replaces the queue behind /healthz/queue. */
+  readonly queue?: Pick<EventQueue, 'stats'>;
+  /** Replaces the clock used by the app (default: fixed at FIXED_NOW). */
+  readonly clock?: Clock;
   /** Replaces the database ping used by /healthz. */
   readonly checkLiveness?: () => Promise<boolean>;
 }
@@ -86,11 +123,13 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
   const config = loadConfig({ ...validEnv(), BRIDGE_ALLOWED_IPS: ALLOWED_IP, ...options.env });
   const db = openDatabase(IN_MEMORY);
   const log = captureLogger();
+  const events = new SqliteEventInbox(db);
   const app = buildApp({
     config,
     logger: log.logger,
-    inbox: options.inbox ?? new SqliteEventInbox(db),
-    clock: fixedClock,
+    inbox: options.inbox ?? events,
+    queue: options.queue ?? events,
+    clock: options.clock ?? fixedClock,
     checkLiveness: options.checkLiveness ?? (() => Promise.resolve(pingDatabase(db))),
   });
   const close = async (): Promise<void> => {

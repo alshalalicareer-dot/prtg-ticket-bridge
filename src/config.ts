@@ -34,6 +34,12 @@ export interface Config {
     readonly queue: string;
     readonly timeoutMs: number;
   };
+  /** Routing fields for new tickets. Placeholder defaults until the ticketing team decides. */
+  readonly ticket: {
+    readonly priority: string;
+    readonly category: string;
+    readonly assignmentGroup: string;
+  };
 }
 
 /** Raised when the environment is invalid. The message names variables, never their values. */
@@ -99,7 +105,7 @@ const envSchema = z
     BRIDGE_PORT: integer(1, 65535, 8080),
     BRIDGE_DB_PATH: text,
     BRIDGE_DEBOUNCE_SECONDS: integer(0, 86_400, 120),
-    BRIDGE_WORKER_MAX_ATTEMPTS: integer(1, 100, 10),
+    BRIDGE_WORKER_MAX_ATTEMPTS: integer(1, 100, 12),
     BRIDGE_QUEUE_STALE_SECONDS: integer(30, 86_400, 600),
     BRIDGE_EVENT_RETENTION_DAYS: integer(1, 3650, 30),
     BRIDGE_LOG_LEVEL: z
@@ -116,6 +122,9 @@ const envSchema = z
     BRIDGE_TICKETING_API_KEY: text,
     BRIDGE_TICKETING_QUEUE: text,
     BRIDGE_TICKETING_TIMEOUT_MS: integer(1000, 60_000, 10_000),
+    BRIDGE_TICKET_PRIORITY: text.default('High'),
+    BRIDGE_TICKET_CATEGORY: text.default('Network'),
+    BRIDGE_TICKET_ASSIGNMENT_GROUP: text.default('Network Operations'),
   })
   .refine((env) => env.BRIDGE_TOKEN_NEXT !== env.BRIDGE_TOKEN, {
     path: ['BRIDGE_TOKEN_NEXT'],
@@ -171,6 +180,11 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       apiKey: e.BRIDGE_TICKETING_API_KEY,
       queue: e.BRIDGE_TICKETING_QUEUE,
       timeoutMs: e.BRIDGE_TICKETING_TIMEOUT_MS,
+    },
+    ticket: {
+      priority: e.BRIDGE_TICKET_PRIORITY,
+      category: e.BRIDGE_TICKET_CATEGORY,
+      assignmentGroup: e.BRIDGE_TICKET_ASSIGNMENT_GROUP,
     },
   };
   return deepFreeze(config);

@@ -33,10 +33,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  const events = new SqliteEventInbox(db);
   const app = buildApp({
     config,
     logger,
-    inbox: new SqliteEventInbox(db),
+    inbox: events,
+    queue: events,
     clock: systemClock,
     checkLiveness: () => Promise.resolve(pingDatabase(db)),
   });
