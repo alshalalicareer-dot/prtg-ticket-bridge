@@ -55,6 +55,23 @@ Because we own the ticketing system, we ask its team for these. They are what ma
 
 If R2 or R5 cannot be delivered for Phase 1, the adapter falls back to calling `findOpen` before every `create`. That narrows the duplicate window but does not close it fully.
 
+## Ticketing API contract (proposed)
+
+This is what `InHouseTicketAdapter` calls today. It is a **proposal** for the ticketing team: the dev mock server (`tools/mock-ticketing/`) implements exactly this, and the real API can differ as long as the adapter is changed to match. All calls are JSON over HTTPS with `Authorization: Bearer <api key>`. `{base}` is `BRIDGE_TICKETING_BASE_URL`.
+
+| Operation  | Request                                                                                                                | Success                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `create`   | `POST {base}/tickets` with `external_key`, `queue`, `title`, `description`, `priority`, `category`, `assignment_group` | `201 {"id"}` new ticket, or `200 {"id"}` if one with that key is already open (R2) |
+| `findOpen` | `GET {base}/tickets?external_key=prtg:2041&status=open&queue=NETWORK`                                                  | `200 {"tickets":[{"id"}]}`, empty list if none                                     |
+| `comment`  | `POST {base}/tickets/{id}/comments` with `{"text"}` and an `Idempotency-Key` header                                    | `201` (or `200` for a repeated key)                                                |
+| `resolve`  | `POST {base}/tickets/{id}/resolve` with `{"note"}` and an `Idempotency-Key` header                                     | `200`; resolving a resolved ticket is a no-op                                      |
+| `reopen`   | `POST {base}/tickets/{id}/reopen` with `{"note"}` and an `Idempotency-Key` header; the note is added as a comment      | `200`; reopening an open ticket is a no-op                                         |
+
+- Ticket statuses used: `open` and `resolved` (a reopened ticket is `open` again). `findOpen` must treat every non-resolved state as open (R6).
+- The `Idempotency-Key` is a SHA-256 of operation, ticket and text, so an identical retry carries the same key (R5). `create` sends none: the external key is its guard (R2).
+- Failures: network errors, timeouts, `408`, `429` and `5xx` are retried by the bridge. Any other `4xx` (including `401`/`403`) is final and the event goes `DEAD` for a person to fix.
+- Error bodies are never read or logged, so they cannot leak anything into the bridge's logs.
+
 ## Field mapping
 
 | Ticket field       | Value                                          |

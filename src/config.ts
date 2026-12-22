@@ -73,6 +73,16 @@ function hasProtocol(value: string, protocols: readonly string[]): boolean {
   }
 }
 
+/** Plain http to this machine only: lets the dev mock ticketing server work without TLS. */
+function isLoopbackHttp(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const text = z.string().trim().min(1, 'is required');
 
 const integer = (min: number, max: number, fallback: number) =>
@@ -116,8 +126,8 @@ const envSchema = z
       'must be an http(s) URL',
     ),
     BRIDGE_TICKETING_BASE_URL: text.refine(
-      (v) => hasProtocol(v, ['https:']),
-      'must be an https URL',
+      (v) => hasProtocol(v, ['https:']) || isLoopbackHttp(v),
+      'must be an https URL (plain http is allowed only for localhost, for development)',
     ),
     BRIDGE_TICKETING_API_KEY: text,
     BRIDGE_TICKETING_QUEUE: text,

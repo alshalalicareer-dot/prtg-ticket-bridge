@@ -43,8 +43,9 @@
 
 ## M3 - Ticketing adapter
 
-- [ ] `TicketAdapter` port + `FakeTicketAdapter`
-- [ ] `InHouseTicketAdapter` (create, comment, resolve, reopen, findOpen) with timeout and typed retryable errors
+- [x] `TicketAdapter` port + `FakeTicketAdapter` (port and fake were built in M2, which needs them)
+- [x] `InHouseTicketAdapter` (create, comment, resolve, reopen, findOpen) with timeout and typed retryable errors. Built against the _proposed_ API contract in `docs/ticketing-adapter.md`; adjust when the ticketing team confirms their API
+- [x] Dev-only mock ticketing server (`npm run mock:ticketing`, `tools/mock-ticketing/`) and worker started from `server.ts`
 
 ## M4 - Tests
 
