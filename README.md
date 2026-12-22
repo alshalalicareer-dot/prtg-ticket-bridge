@@ -46,6 +46,8 @@ Same language and tooling as the ticketing system. Next.js is reserved for a pos
 | --------------------------- | ---------------------------------------------------------------------------- |
 | `docs/architecture.md`      | Components, data flow, state model, reliability, security, data model        |
 | `docs/api-spec.md`          | Endpoint contract, fields, responses, errors                                 |
+| `docs/openapi.yaml`         | The same contract as OpenAPI 3, for tools and the ticketing team             |
+| `postman/`                  | Postman collection, environment and README for end-to-end testing locally    |
 | `docs/prtg-setup.md`        | Notification and trigger configuration for Infrastructure                    |
 | `docs/ticketing-adapter.md` | Interface to the ticketing system, requirements on its API, ticket templates |
 | `docs/test-plan.md`         | Test cases, pilot plan, acceptance criteria                                  |

@@ -1,5 +1,7 @@
 # API Specification (v1)
 
+A machine-readable version of this contract is in [`openapi.yaml`](openapi.yaml).
+
 ## `POST /api/v1/prtg/alerts`
 
 Receives one PRTG alert, stores it, and replies at once. Ticket work happens afterwards in the background (see `architecture.md`).
