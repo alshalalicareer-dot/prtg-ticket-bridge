@@ -44,6 +44,7 @@ Same language and tooling as the ticketing system. Next.js is reserved for a pos
 
 | File                        | Purpose                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------- |
+| `docs/GETTING-STARTED.md`   | Clone, build and try it locally and with a real PRTG server                  |
 | `docs/architecture.md`      | Components, data flow, state model, reliability, security, data model        |
 | `docs/api-spec.md`          | Endpoint contract, fields, responses, errors                                 |
 | `docs/openapi.yaml`         | The same contract as OpenAPI 3, for tools and the ticketing team             |
