@@ -1,0 +1,1816 @@
+{
+  "info": {
+    "name": "PRTG Ticket Bridge",
+    "description": "Phase 1 test collection. Needs the bridge and the dev-only mock ticketing server running locally; see postman/README.md. Run folders 0-3 as a collection run; folder 4 is a toolbox; folder 5 is a guided demo.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Setup",
+      "description": "Run first. Picks fresh sensor ids so reruns never clash with state the bridge already holds.",
+      "item": [
+        {
+          "name": "Pick fresh sensor ids (GET /healthz)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = Date.now() % 1000000000;",
+                  "        pm.environment.set('sensorId', String(base));",
+                  "        pm.environment.set('failSensorId', String(base + 1));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('bridge is up', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().status).to.eql('ok');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Generates new numeric sensor ids into the environment (`sensorId`, `failSensorId`), then checks the bridge is up. Use the id shown in the environment afterwards for manual calls."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Health",
+      "item": [
+        {
+          "name": "GET /healthz",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 ok, not cached', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json()).to.eql({ status: 'ok' });",
+                  "            pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');",
+                  "        });",
+                  "        pm.test('has a request id', function () {",
+                  "            pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^req-/);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Liveness: the process runs and the database answers."
+          }
+        },
+        {
+          "name": "GET /healthz/queue (healthy)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 ok with counts only', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.status).to.eql('ok');",
+                  "            pm.expect(body.dead).to.eql(0);",
+                  "            pm.expect(Object.keys(body).sort()).to.eql(['dead', 'oldest_pending_seconds', 'pending', 'status']);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz/queue",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Processing health. 200 while nothing is dead and nothing pending is older than BRIDGE_QUEUE_STALE_SECONDS. Needs a fresh database to show zero counts; see folder 5 for the unhealthy case."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Alert flow (run in order)",
+      "description": "down -> ticket created, repeat-down -> comment, duplicate -> nothing, up -> resolved, down again within the debounce window -> same ticket reopened. The \"Mock:\" requests wait 2 s so the background worker can finish.",
+      "item": [
+        {
+          "name": "2.1 POST alert: down",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted, new event', function () {",
+                  "            pm.response.to.have.status(202);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.status).to.eql('accepted');",
+                  "            pm.expect(body.duplicate).to.eql(false);",
+                  "            pm.expect(body.sensor_id).to.eql(pm.environment.get('sensorId'));",
+                  "            pm.expect(body.event_id).to.be.a('string');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "PRTG sends this when the ping sensor has been Down for 60 s.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.2 Mock: ticket was created",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Give the background worker time to create the ticket.",
+                  "setTimeout(function () {}, 2000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('sensorId');",
+                  "});",
+                  "",
+                  "        pm.test('one open ticket, no comments yet', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].status).to.eql('open');",
+                  "            pm.expect(tickets[0].comments.length).to.eql(0);",
+                  "            pm.expect(tickets[0].title).to.include('SW-HQ-01');",
+                  "        });",
+                  "        if (tickets.length > 0) pm.environment.set('ticketId', tickets[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Expect exactly one open ticket for this sensor and no comments."
+          }
+        },
+        {
+          "name": "2.3 POST alert: repeat-down (new event_time)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t = new Date().toISOString();",
+                  "        pm.environment.set('eventTime', t);",
+                  "        pm.collectionVariables.set('repeatEventTime', t);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted, new event', function () {",
+                  "            pm.response.to.have.status(202);",
+                  "            pm.expect(pm.response.json().duplicate).to.eql(false);",
+                  "        });",
+                  "        pm.collectionVariables.set('repeatEventId', pm.response.json().event_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "PRTG repeats the Down notification while the sensor stays down. The timestamp is kept for the duplicate test.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout (still down)"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.4 Mock: comment added, still one ticket",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Give the worker time to add the comment.",
+                  "setTimeout(function () {}, 2000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('sensorId');",
+                  "});",
+                  "",
+                  "        pm.test('still one open ticket, one comment', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].status).to.eql('open');",
+                  "            pm.expect(tickets[0].comments.length).to.eql(1);",
+                  "            pm.expect(tickets[0].comments[0].text).to.include('Repeat #1');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "2.5 POST alert: duplicate of 2.3",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 with duplicate flag and the original event id', function () {",
+                  "            pm.response.to.have.status(202);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.duplicate).to.eql(true);",
+                  "            pm.expect(body.event_id).to.eql(pm.collectionVariables.get('repeatEventId'));",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "The exact same alert delivered twice (same sensor, event and event_time). Accepted, flagged as a duplicate, processed once.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout (still down)"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{repeatEventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.6 Mock: duplicate changed nothing",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Wait long enough that a wrongly processed duplicate would show.",
+                  "setTimeout(function () {}, 2000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('sensorId');",
+                  "});",
+                  "",
+                  "        pm.test('still one ticket and one comment', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].comments.length).to.eql(1);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "2.7 POST alert: up",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', function () {",
+                  "            pm.response.to.have.status(202);",
+                  "            pm.expect(pm.response.json().duplicate).to.eql(false);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "The sensor recovered.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "up"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "OK"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.8 Mock: ticket resolved",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["// Give the worker time to resolve.", "setTimeout(function () {}, 2000);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('sensorId');",
+                  "});",
+                  "",
+                  "        pm.test('the ticket is resolved with a downtime note', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].status).to.eql('resolved');",
+                  "            pm.expect(tickets[0].resolution_note).to.include('Downtime:');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "2.9 POST alert: down again (flap)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', function () { pm.response.to.have.status(202); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Down again within BRIDGE_DEBOUNCE_SECONDS (default 120 s) of the recovery: the same ticket is reopened, not a new one created.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout (flap)"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.10 Mock: same ticket reopened",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["// Give the worker time to reopen.", "setTimeout(function () {}, 2000);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('sensorId');",
+                  "});",
+                  "",
+                  "        pm.test('one ticket, open again, reopened once', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].status).to.eql('open');",
+                  "            pm.expect(tickets[0].reopen_count).to.eql(1);",
+                  "            pm.expect(tickets[0].comments[tickets[0].comments.length - 1].text).to.include('after recovery');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Error cases",
+      "description": "None of these store an event or touch the ticketing system.",
+      "item": [
+        {
+          "name": "3.1 Bad token -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', function () { pm.response.to.have.status(401); });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('unauthorized');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "not-the-right-token"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.2 Missing token -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', function () { pm.response.to.have.status(401); });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('unauthorized');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.3 Bad payload: non-numeric sensor_id -> 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 naming the field', function () {",
+                  "            pm.response.to.have.status(400);",
+                  "            pm.expect(pm.response.json().message).to.include('sensor_id');",
+                  "        });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('invalid_parameter');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "abc"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.4 Bad payload: unreplaced PRTG placeholder -> 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 mentioning the placeholder', function () {",
+                  "            pm.response.to.have.status(400);",
+                  "            pm.expect(pm.response.json().message).to.include('placeholder');",
+                  "        });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('invalid_parameter');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "What PRTG sends when a placeholder name is wrong for the installed version.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "%sensorid"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.5 Bad payload: unknown event -> 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', function () { pm.response.to.have.status(400); });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('invalid_parameter');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "sideways"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{sensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-HQ-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.1.1.5"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.6 Oversized body (> 16 KB) -> 413",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.variables.set('bigMessage', 'x'.repeat(20000));"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('413', function () { pm.response.to.have.status(413); });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('payload_too_large');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "A 20 000 character message pushes the body over the 16 KB limit.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{token}}\",\"event\":\"down\",\"sensor_id\":\"{{sensorId}}\",\"device_id\":\"2040\",\"device_name\":\"SW-HQ-01\",\"host\":\"10.1.1.5\",\"message\":\"{{bigMessage}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3.7 Unsupported content type -> 415",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('415', function () { pm.response.to.have.status(415); });",
+                  "    ",
+                  "pm.test('error body has error, message and request_id', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error).to.eql('unsupported_media_type');",
+                  "    pm.expect(body.message).to.be.a('string');",
+                  "    pm.expect(body.request_id).to.match(/^req-/);",
+                  "});",
+                  "pm.test('the token is never echoed', function () {",
+                  "    pm.expect(pm.response.text()).to.not.include(pm.environment.get('token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "event=down",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Mock ticketing server (inspect and control)",
+      "description": "Talks to the dev-only mock ticketing server, not the bridge. The \"Make ticketing fail\" calls make the mock answer write calls with an error so you can watch the bridge retry. Looking at tickets (list, get) is never failed.",
+      "item": [
+        {
+          "name": "List all tickets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Get one ticket ({{ticketId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 with comments', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().comments).to.be.an('array');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets/{{ticketId}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "`ticketId` is filled in by request 2.2. Set it by hand to look at any other ticket."
+          }
+        },
+        {
+          "name": "Make ticketing fail: 503 x2 (retryable)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('armed', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().failing.remaining).to.eql(2); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "The next 2 write calls return 503. The bridge retries and the ticket appears after the second retry.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"status\": 503, \"count\": 2 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Make ticketing fail: 400 x1 (not retryable, event goes DEAD at once)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('armed', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"status\": 400, \"count\": 1 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Make ticketing fail: 503 x100 (outage)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('armed', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"status\": 503, \"count\": 100 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Clear the failure (ticketing healthy again)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('cleared', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().failing).to.eql(null); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Reset the mock (delete ALL tickets)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('reset', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/reset",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Wipes the mock only. If the bridge database still has state for those tickets, the bridge will try to comment on tickets that no longer exist. After a reset, also start the bridge with a fresh database (see README), or use new sensor ids."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. DEMO: ticketing outage -> retry -> DEAD (run on its own)",
+      "description": "Needs the bridge started with BRIDGE_WORKER_MAX_ATTEMPTS=3 (retries after 5 s and 10 s, then DEAD, about 17 s). Run these one at a time or as a folder run; the last two only pass after you run `npm run events:requeue` (see README). Do not include this folder in a full-collection run.",
+      "item": [
+        {
+          "name": "5.1 Queue is healthy before the outage",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 ok, nothing dead', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().dead).to.eql(0);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz/queue",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "5.2 Start the outage: ticketing answers 503 x100",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('armed', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"status\": 503, \"count\": 100 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5.3 POST alert: down (new sensor)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.environment.set('eventTime', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 even though ticketing is down', function () {",
+                  "            pm.response.to.have.status(202);",
+                  "            pm.expect(pm.response.json().duplicate).to.eql(false);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/prtg/alerts",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Accepted at once (202) even though ticketing is down: the event is stored and retried in the background.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "token",
+                  "value": "{{token}}"
+                },
+                {
+                  "key": "event",
+                  "value": "down"
+                },
+                {
+                  "key": "sensor_id",
+                  "value": "{{failSensorId}}"
+                },
+                {
+                  "key": "device_id",
+                  "value": "2040"
+                },
+                {
+                  "key": "device_name",
+                  "value": "SW-DEMO-01"
+                },
+                {
+                  "key": "host",
+                  "value": "10.9.9.9"
+                },
+                {
+                  "key": "sensor_name",
+                  "value": "Ping"
+                },
+                {
+                  "key": "message",
+                  "value": "Ping timeout"
+                },
+                {
+                  "key": "event_time",
+                  "value": "{{eventTime}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "5.4 Queue: one event waiting for a retry",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["// Let the first attempt fail.", "setTimeout(function () {}, 2000);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, one pending, none dead', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.pending).to.eql(1);",
+                  "            pm.expect(body.dead).to.eql(0);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz/queue",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Still healthy: the event is pending but not yet older than BRIDGE_QUEUE_STALE_SECONDS."
+          }
+        },
+        {
+          "name": "5.5 Queue: retries used up, event is DEAD -> 503",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Wait for the third and last attempt to fail.",
+                  "setTimeout(function () {}, 20000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('503 degraded with one dead event', function () {",
+                  "            pm.response.to.have.status(503);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.status).to.eql('degraded');",
+                  "            pm.expect(body.dead).to.eql(1);",
+                  "            pm.expect(body.pending).to.eql(0);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz/queue",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Waits 20 s (attempts at about 0 s, 5 s and 15 s). A PRTG HTTP sensor on this URL would now go Down."
+          }
+        },
+        {
+          "name": "5.6 End the outage: clear the failure",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('cleared', function () { pm.response.to.have.status(200); });"]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/__admin/fail",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Now run the requeue command from the README, then continue with 5.7."
+          }
+        },
+        {
+          "name": "5.7 Queue is healthy again (after events:requeue)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The worker needs a moment to process the requeued event.",
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 ok, nothing dead or pending', function () {",
+                  "            pm.response.to.have.status(200);",
+                  "            const body = pm.response.json();",
+                  "            pm.expect(body.dead).to.eql(0);",
+                  "            pm.expect(body.pending).to.eql(0);",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/healthz/queue",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Only passes after `npm run events:requeue -- --all-dead`."
+          }
+        },
+        {
+          "name": "5.8 Mock: the ticket now exists",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const tickets = pm.response.json().tickets.filter(function (t) {",
+                  "    return t.external_key === 'prtg:' + pm.environment.get('failSensorId');",
+                  "});",
+                  "",
+                  "        pm.test('one open ticket for the demo sensor', function () {",
+                  "            pm.expect(tickets.length).to.eql(1);",
+                  "            pm.expect(tickets[0].status).to.eql('open');",
+                  "        });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{ticketingKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ticketingUrl}}/tickets",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

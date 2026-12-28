@@ -1,0 +1,517 @@
+openapi: 3.0.3
+info:
+  title: PRTG Ticket Bridge API
+  version: 1.0.0
+  description: |
+    Receives PRTG HTTP Action notifications and turns them into tickets in the in-house
+    ticketing system. Phase 1: ping-down alerts for network switches.
+
+    **Store, then process.** `POST /api/v1/prtg/alerts` only authenticates, validates and stores
+    the event, then answers `202` within milliseconds. Ticket work happens afterwards in a
+    background worker with its own retries, because PRTG 2012 can neither send custom headers
+    nor retry. The ticket outcome is therefore **not** part of the HTTP response; it is recorded
+    per event and visible in the logs and via `/healthz/queue`.
+
+    **Authentication.** PRTG 2012 cannot send headers, so the shared secret travels as the
+    `token` parameter: in the request body (preferred) or in the query string (fallback; it can
+    end up in proxy logs, so the reverse proxy must not log query strings). Two tokens can be
+    valid at once to allow rotation. A missing or wrong token gives `401`.
+
+    **Source restriction.** The caller's IP must be in `BRIDGE_ALLOWED_IPS`, otherwise `403`.
+    This applies to every endpoint, including the health checks. The health checks need no token.
+
+    **Idempotency.** When `event_time` is present, the same `sensor_id` + `event` + `event_time`
+    delivered more than once is stored and processed once. Every delivery gets `202`; repeats
+    carry `"duplicate": true` and the original `event_id`. Without `event_time` the bridge still
+    never opens a second ticket for a sensor: a second `down` becomes a comment, a second `up` is
+    ignored.
+
+    **Asynchronous processing result** (not in the response). For each stored event the worker
+    records one outcome:
+
+    | `event` | Sensor state                     | Outcome                   |
+    | ------- | -------------------------------- | ------------------------- |
+    | down    | no ticket                        | `created`                 |
+    | down    | open ticket                      | `updated` (comment added) |
+    | down    | resolved within debounce window  | `reopened`                |
+    | down    | resolved outside debounce window | `created` (new ticket)    |
+    | up      | open ticket                      | `resolved`                |
+    | up      | no open ticket                   | `ignored`                 |
+
+    Every response carries an `X-Request-Id` header that also appears in the logs. Error messages
+    never contain the token, stack traces or internal paths.
+  license:
+    name: Internal use only
+  contact:
+    name: Infrastructure / Network Operations
+servers:
+  - url: https://bridge.example.local
+    description: Production (behind the HTTPS reverse proxy). Placeholder host name.
+  - url: http://127.0.0.1:8080
+    description: Local development
+tags:
+  - name: Alerts
+    description: PRTG notifications
+  - name: Health
+    description: Monitoring endpoints, for PRTG HTTP sensors
+paths:
+  /api/v1/prtg/alerts:
+    post:
+      tags: [Alerts]
+      operationId: receiveAlert
+      summary: Receive one PRTG alert
+      description: |
+        Authenticates, validates and stores the alert, then replies `202`. Preferred method.
+        Parameters may be sent in the body (form-encoded or JSON), in the query string, or both;
+        when a name appears in both, the body wins. Unknown parameters are ignored. Text values
+        are trimmed. A value that still contains an unreplaced PRTG placeholder (for example
+        `%sensorid`) is rejected with `400`, because it means the PRTG notification is
+        misconfigured.
+      security:
+        - sharedToken: []
+        - {}
+      requestBody:
+        required: false
+        description: Maximum 16 KB.
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AlertRequest'
+            example:
+              token: dev-only-token-0123456789abcdef0123456789abcdef
+              event: down
+              sensor_id: '2041'
+              device_id: '2040'
+              device_name: SW-HQ-01
+              host: 10.1.1.5
+              sensor_name: Ping
+              message: Ping timeout
+              event_time: '2026-12-19 10:15:02'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertRequest'
+            example:
+              token: dev-only-token-0123456789abcdef0123456789abcdef
+              event: up
+              sensor_id: 2041
+              device_id: 2040
+              device_name: SW-HQ-01
+              host: 10.1.1.5
+              event_time: '2026-12-19 10:21:40'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        '400':
+          $ref: '#/components/responses/InvalidParameter'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Alerts]
+      operationId: receiveAlertGet
+      summary: Receive one PRTG alert (GET fallback)
+      description: |
+        For PRTG builds whose HTTP Action cannot POST. Same behaviour as `POST`, with every
+        parameter in the query string. **Prefer POST**: a token in the URL can end up in proxy
+        and server logs.
+      security:
+        - sharedToken: []
+      parameters:
+        - name: event
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/EventType'
+        - name: sensor_id
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: device_id
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: device_name
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 255
+        - name: host
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 255
+        - name: sensor_name
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: status
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: message
+          in: query
+          schema:
+            type: string
+            maxLength: 2000
+        - name: event_time
+          in: query
+          schema:
+            type: string
+            maxLength: 64
+        - name: group
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: probe
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        '400':
+          $ref: '#/components/responses/InvalidParameter'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: liveness
+      security: []
+      summary: Liveness
+      description: The process runs and the database answers. Needs no token; subject to the IP allowlist.
+      responses:
+        '200':
+          description: Healthy.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: The database does not answer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
+  /healthz/queue:
+    get:
+      tags: [Health]
+      operationId: queueHealth
+      security: []
+      summary: Processing health
+      description: |
+        For a PRTG HTTP sensor: tells whether alerts are being turned into tickets. Returns `503`
+        when any event is `DEAD`, or when the oldest `PENDING` event has waited longer than
+        `BRIDGE_QUEUE_STALE_SECONDS` (default 600). A `503` here means tickets are not being
+        made: act on it (see the runbook). Returns counts only, never alert content. Needs no
+        token; subject to the IP allowlist.
+      responses:
+        '200':
+          description: Healthy.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueHealth'
+              example:
+                status: ok
+                pending: 0
+                dead: 0
+                oldest_pending_seconds: 0
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: |
+            Degraded (a dead event, or a stale backlog), with the same counts. If the queue
+            cannot be read at all the body is only `{"status":"unavailable"}`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/QueueHealth'
+                  - type: object
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [unavailable]
+              examples:
+                dead:
+                  summary: One dead event
+                  value:
+                    status: degraded
+                    pending: 0
+                    dead: 1
+                    oldest_pending_seconds: 0
+                unreadable:
+                  summary: Queue cannot be read
+                  value:
+                    status: unavailable
+components:
+  securitySchemes:
+    sharedToken:
+      type: apiKey
+      in: query
+      name: token
+      description: |
+        Shared secret in the `token` query parameter. `POST` may instead (preferably) carry it as a
+        `token` field in the body, which no OpenAPI security scheme can express; if both are given,
+        the body wins. Missing or wrong gives `401`. Prefer the body: a token in the URL can end up in
+        proxy and server logs.
+  headers:
+    RequestId:
+      description: Correlates the response with the bridge logs.
+      schema:
+        type: string
+        example: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+  schemas:
+    EventType:
+      type: string
+      description: Case-insensitive.
+      enum: [down, up]
+    Id:
+      description: PRTG object id. Digits only. JSON numbers are accepted and treated as text.
+      oneOf:
+        - type: string
+          pattern: '^[0-9]+$'
+          maxLength: 32
+        - type: integer
+          minimum: 0
+    AlertRequest:
+      type: object
+      required: [event, sensor_id, device_id, device_name, host]
+      description: |
+        `token` is also required, either here or in the query string. Which PRTG placeholder fills
+        which field is listed in `docs/prtg-setup.md`.
+      properties:
+        token:
+          type: string
+          maxLength: 256
+          description: Shared secret. Never logged, stored or echoed by the bridge.
+        event:
+          $ref: '#/components/schemas/EventType'
+        sensor_id:
+          allOf:
+            - $ref: '#/components/schemas/Id'
+          description: PRTG `%sensorid`. This is the deduplication key. One open ticket per sensor.
+        device_id:
+          allOf:
+            - $ref: '#/components/schemas/Id'
+          description: PRTG `%deviceid`.
+        device_name:
+          type: string
+          maxLength: 255
+          description: PRTG `%device`.
+        host:
+          type: string
+          maxLength: 255
+          description: PRTG `%host`. IP address or DNS name.
+        sensor_name:
+          type: string
+          maxLength: 255
+          description: PRTG `%name`, for example "Ping".
+        status:
+          type: string
+          maxLength: 255
+          description: PRTG `%status`. Informational.
+        message:
+          type: string
+          maxLength: 2000
+          description: PRTG `%message`.
+        event_time:
+          type: string
+          maxLength: 64
+          description: |
+            PRTG `%datetime`, kept as text. Used for deduplication and shown in the ticket. If
+            absent, the time the bridge received the alert is used.
+        group:
+          type: string
+          maxLength: 255
+          description: PRTG `%group`.
+        probe:
+          type: string
+          maxLength: 255
+          description: PRTG `%probe`.
+    AcceptedResponse:
+      type: object
+      required: [status, event_id, sensor_id, duplicate]
+      properties:
+        status:
+          type: string
+          enum: [accepted]
+        event_id:
+          type: string
+          format: uuid
+          description: For a duplicate, the id of the original event.
+        sensor_id:
+          type: string
+        duplicate:
+          type: boolean
+          description: True when the same sensor, event and event_time was already received.
+    QueueHealth:
+      type: object
+      required: [status, pending, dead, oldest_pending_seconds]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        pending:
+          type: integer
+          minimum: 0
+          description: Events waiting to be processed, including those waiting for a retry.
+        dead:
+          type: integer
+          minimum: 0
+          description: Events that failed for good. Needs a person (requeue or discard).
+        oldest_pending_seconds:
+          type: integer
+          minimum: 0
+          description: Age of the oldest pending event.
+    ErrorResponse:
+      type: object
+      required: [error, message, request_id]
+      properties:
+        error:
+          type: string
+          description: Stable machine-readable code.
+          enum:
+            - invalid_parameter
+            - unauthorized
+            - forbidden
+            - not_found
+            - payload_too_large
+            - unsupported_media_type
+            - internal_error
+        message:
+          type: string
+          description: Human-readable. Names the offending field but never echoes its value.
+        request_id:
+          type: string
+          example: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+  responses:
+    Accepted:
+      description: |
+        Event stored; it will be processed in the background. Also returned for a duplicate
+        delivery, with `duplicate: true`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcceptedResponse'
+          examples:
+            new:
+              value:
+                status: accepted
+                event_id: 5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+                sensor_id: '2041'
+                duplicate: false
+            duplicate:
+              value:
+                status: accepted
+                event_id: 5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+                sensor_id: '2041'
+                duplicate: true
+    InvalidParameter:
+      description: A parameter is missing, malformed, too long, or still contains an unreplaced PRTG placeholder.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: invalid_parameter
+            message: sensor_id must contain digits only
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+    Unauthorized:
+      description: Token missing or wrong. Checked before the payload, so nothing else is revealed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: unauthorized
+            message: Unauthorized
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+    Forbidden:
+      description: Source IP is not in the allowlist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: forbidden
+            message: Forbidden
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+    PayloadTooLarge:
+      description: Body over 16 KB.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: payload_too_large
+            message: Payload too large
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+    UnsupportedMediaType:
+      description: Content type other than form-encoded or JSON.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: unsupported_media_type
+            message: Unsupported media type
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55
+    InternalError:
+      description: Unexpected error, for example the database could not be written. The event is **not** stored, so PRTG's alert is lost unless it is sent again.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: internal_error
+            message: Internal server error
+            request_id: req-5f0c1c9e-3a0e-4f7b-9d7e-2b8f3c1a4e55

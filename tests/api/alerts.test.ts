@@ -299,6 +299,33 @@ describe('validation', () => {
     expect(countEvents(t)).toBe(0);
   });
 
+  it('logs the invalid field names, never the submitted values or the token', async () => {
+    const t = setup();
+    const secretValue = 'SECRET-VALUE-abc123';
+    const res = await t.app.inject(
+      postForm({
+        token: TEST_TOKEN,
+        ...ALERT,
+        sensor_id: '%sensorid',
+        device_id: `x${secretValue}`,
+        host: '',
+      }),
+    );
+
+    expect(res.statusCode).toBe(400);
+    const line = t.log.lines().find((l) => l['message'] === 'alert validation failed');
+    expect(line).toMatchObject({
+      level: 'warn',
+      invalid_fields: [
+        'sensor_id contains an unreplaced PRTG placeholder',
+        'device_id must contain digits only',
+        'host is required',
+      ],
+    });
+    expect(t.log.output()).not.toContain(secretValue);
+    expect(t.log.output()).not.toContain(TEST_TOKEN);
+  });
+
   it('rejects repeated parameters in the query string', async () => {
     const t = setup();
     const res = await t.app.inject({

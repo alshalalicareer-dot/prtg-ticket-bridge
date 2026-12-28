@@ -50,7 +50,11 @@ export function registerAlertRoutes(app: FastifyInstance, options: AlertRouteOpt
       }
 
       const parsed = parseAlert(input);
-      if (!parsed.ok) throw new HttpError(400, parsed.issues.join('; '));
+      if (!parsed.ok) {
+        // Issues name the field and the rule only, never the submitted value.
+        request.log.warn({ invalid_fields: parsed.issues }, 'alert validation failed');
+        throw new HttpError(400, parsed.issues.join('; '));
+      }
 
       const alert = parsed.value;
       const { eventId, duplicate } = await options.inbox.append(alert, options.clock.now());

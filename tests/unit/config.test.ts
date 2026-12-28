@@ -22,7 +22,7 @@ describe('loadConfig', () => {
       db: { path: './data/test.db' },
       processing: {
         debounceSeconds: 120,
-        workerMaxAttempts: 10,
+        workerMaxAttempts: 12,
         queueStaleSeconds: 600,
         eventRetentionDays: 30,
       },
@@ -34,6 +34,22 @@ describe('loadConfig', () => {
         queue: 'NETWORK',
         timeoutMs: 10_000,
       },
+      ticket: { priority: 'High', category: 'Network', assignmentGroup: 'Network Operations' },
+    });
+  });
+
+  it('reads the ticket routing fields from the environment', () => {
+    const config = loadConfig({
+      ...validEnv(),
+      BRIDGE_TICKET_PRIORITY: 'P2',
+      BRIDGE_TICKET_CATEGORY: 'Infrastructure',
+      BRIDGE_TICKET_ASSIGNMENT_GROUP: 'NetOps',
+    });
+
+    expect(config.ticket).toEqual({
+      priority: 'P2',
+      category: 'Infrastructure',
+      assignmentGroup: 'NetOps',
     });
   });
 
@@ -129,8 +145,24 @@ describe('loadConfig', () => {
   it('requires https for the ticketing API', () => {
     expect(
       issuesFor({ ...validEnv(), BRIDGE_TICKETING_BASE_URL: 'http://tickets.example.local' }),
-    ).toEqual(['BRIDGE_TICKETING_BASE_URL: must be an https URL']);
+    ).toEqual([
+      'BRIDGE_TICKETING_BASE_URL: must be an https URL (plain http is allowed only for localhost, for development)',
+    ]);
   });
+
+  it.each(['http://localhost:9090', 'http://127.0.0.1:9090/api', 'http://[::1]:9090'])(
+    'allows plain http to the local machine (%s), for the dev mock server',
+    (url) => {
+      expect(() => loadConfig({ ...validEnv(), BRIDGE_TICKETING_BASE_URL: url })).not.toThrow();
+    },
+  );
+
+  it.each(['http://localhost.evil.example', 'http://10.0.0.5:9090', 'ftp://localhost'])(
+    'still rejects non-local plain http and other schemes (%s)',
+    (url) => {
+      expect(issuesFor({ ...validEnv(), BRIDGE_TICKETING_BASE_URL: url })).toHaveLength(1);
+    },
+  );
 
   it('accepts http for PRTG but rejects other schemes', () => {
     expect(() =>

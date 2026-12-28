@@ -22,6 +22,10 @@ Out of scope for Phase 1: other sensor types, other device classes, escalation/p
 - Auth therefore uses a shared token in the POST body + IP allowlist + HTTPS where possible
 - Because PRTG never retries, the bridge stores every alert first and does the ticketing work in the background with its own retries
 
+## Development notes
+
+- Run `npm run check` and `npm test` from **PowerShell**, not Git Bash. Under Git Bash Vitest fails with "Vitest failed to find the current suite" (the drive-letter path is loaded twice).
+
 ## Stack
 
 | Concern         | Choice                                         |
@@ -40,8 +44,11 @@ Same language and tooling as the ticketing system. Next.js is reserved for a pos
 
 | File                        | Purpose                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------- |
+| `docs/GETTING-STARTED.md`   | Clone, build and try it locally and with a real PRTG server                  |
 | `docs/architecture.md`      | Components, data flow, state model, reliability, security, data model        |
 | `docs/api-spec.md`          | Endpoint contract, fields, responses, errors                                 |
+| `docs/openapi.yaml`         | The same contract as OpenAPI 3, for tools and the ticketing team             |
+| `postman/`                  | Postman collection, environment and README for end-to-end testing locally    |
 | `docs/prtg-setup.md`        | Notification and trigger configuration for Infrastructure                    |
 | `docs/ticketing-adapter.md` | Interface to the ticketing system, requirements on its API, ticket templates |
 | `docs/test-plan.md`         | Test cases, pilot plan, acceptance criteria                                  |

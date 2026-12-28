@@ -1,5 +1,7 @@
 # API Specification (v1)
 
+A machine-readable version of this contract is in [`openapi.yaml`](openapi.yaml).
+
 ## `POST /api/v1/prtg/alerts`
 
 Receives one PRTG alert, stores it, and replies at once. Ticket work happens afterwards in the background (see `architecture.md`).
@@ -98,6 +100,8 @@ Processing health, for a PRTG HTTP sensor. Returns `503` when:
 ```json
 { "status": "ok", "pending": 0, "dead": 0, "oldest_pending_seconds": 0 }
 ```
+
+When a limit above is exceeded the same body is returned with `"status": "degraded"`. If the queue cannot be read at all the answer is `503 {"status":"unavailable"}`.
 
 Both health endpoints are subject to the IP allowlist and need no token. They return counts only, never alert content.
 
