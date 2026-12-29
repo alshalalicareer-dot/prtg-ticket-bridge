@@ -28,7 +28,7 @@ src/
   config.ts                 BRIDGE_* env, validated with zod, fail fast
   logger.ts                 pino options, redaction
   http/
-    routes/alerts.ts        POST/GET /api/v1/prtg/alerts
+    routes/alerts.ts        POST /api/v1/prtg/alerts
     routes/health.ts        /healthz, /healthz/queue
     security.ts             token check (constant time), IP allowlist, trusted proxy
     schemas.ts              payload schemas

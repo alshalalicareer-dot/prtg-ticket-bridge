@@ -24,7 +24,7 @@ token=<SHARED_TOKEN>&event=down&sensor_id=%sensorid&device_id=%deviceid&device_n
 
 Same as A, but `event=up`.
 
-Use POST, so the token is not in the URL. The bridge also accepts GET with the parameters in the URL query string as a fallback; if you ever use it, tell the bridge team: the reverse proxy must then be confirmed to log URLs without the query string, because the token is in it.
+Use POST only. The bridge does not accept GET and does not read the query string, so the token must be in the payload, never in the URL.
 
 The bridge replies `202 Accepted` within milliseconds and creates the ticket in the background, so the PRTG notification log shows success even while the ticketing system is briefly down. We do not rely on PRTG retrying a failed notification; the bridge retries on its own.
 

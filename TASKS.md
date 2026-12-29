@@ -27,7 +27,7 @@
 
 ## M1 - Core API
 
-- [x] `POST /api/v1/prtg/alerts` accepting form-encoded and JSON (and GET fallback)
+- [x] `POST /api/v1/prtg/alerts` accepting form-encoded and JSON (POST only; the GET / query-string fallback was removed, 2026-12-29)
 - [x] Token validation (constant time, two tokens for rotation) + IP allowlist with trusted-proxy handling
 - [x] Payload validation: lengths, digits-only IDs, unreplaced placeholder detection, body limit
 - [x] SQLite migrations: `events` inbox and `alerts` state tables

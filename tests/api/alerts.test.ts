@@ -91,32 +91,40 @@ describe('accepted input formats', () => {
     expect(res.json()).toMatchObject({ sensor_id: '2041' });
   });
 
-  it('accepts the GET fallback with everything in the query string', async () => {
+  it('does not accept GET: nothing is stored', async () => {
     const t = setup();
     const res = await t.app.inject({
       method: 'GET',
       url: `${ALERTS_PATH}?${form({ token: TEST_TOKEN, ...ALERT })}`,
     });
-    expect(res.statusCode).toBe(202);
-    expect(countEvents(t)).toBe(1);
+    expect(res.statusCode).toBe(404);
+    expect(countEvents(t)).toBe(0);
   });
 
-  it('accepts a POST with no body and parameters in the query string', async () => {
+  it('does not read the token from the query string', async () => {
     const t = setup();
-    const res = await t.app.inject({
+    const noBody = await t.app.inject({
       method: 'POST',
       url: `${ALERTS_PATH}?${form({ token: TEST_TOKEN, ...ALERT })}`,
     });
-    expect(res.statusCode).toBe(202);
+    const bodyWithoutToken = await t.app.inject({
+      method: 'POST',
+      url: `${ALERTS_PATH}?token=${TEST_TOKEN}`,
+      headers: FORM,
+      payload: form({ ...ALERT }),
+    });
+    expect(noBody.statusCode).toBe(401);
+    expect(bodyWithoutToken.statusCode).toBe(401);
+    expect(countEvents(t)).toBe(0);
   });
 
-  it('merges token in the query with fields in the body; body wins on conflict', async () => {
+  it('ignores alert fields in the query string', async () => {
     const t = setup();
     const res = await t.app.inject({
       method: 'POST',
-      url: `${ALERTS_PATH}?token=${TEST_TOKEN}&sensor_id=9999`,
+      url: `${ALERTS_PATH}?sensor_id=9999`,
       headers: FORM,
-      payload: form({ ...ALERT }),
+      payload: form({ token: TEST_TOKEN, ...ALERT }),
     });
     expect(res.statusCode).toBe(202);
     expect(res.json()).toMatchObject({ sensor_id: '2041' });
@@ -326,11 +334,12 @@ describe('validation', () => {
     expect(t.log.output()).not.toContain(TEST_TOKEN);
   });
 
-  it('rejects repeated parameters in the query string', async () => {
+  it('rejects a list where a single text value is expected', async () => {
     const t = setup();
     const res = await t.app.inject({
-      method: 'GET',
-      url: `${ALERTS_PATH}?${form({ token: TEST_TOKEN, ...ALERT })}&host=other`,
+      method: 'POST',
+      url: ALERTS_PATH,
+      payload: { token: TEST_TOKEN, ...ALERT, host: ['a', 'b'] },
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ message: 'host must be a single text value' });
@@ -435,8 +444,9 @@ describe('secrets', () => {
     const t = setup();
     const responses = await Promise.all([
       t.app.inject(postForm({ token: TEST_TOKEN, ...ALERT })),
+      // A token wrongly sent in the URL is rejected and must still stay out of the logs.
       t.app.inject({
-        method: 'GET',
+        method: 'POST',
         url: `${ALERTS_PATH}?${form({ token: TEST_TOKEN, ...ALERT, event_time: 't2' })}`,
       }),
       t.app.inject(postForm({ token: TEST_TOKEN, ...ALERT, sensor_id: 'bad' })),
@@ -446,7 +456,7 @@ describe('secrets', () => {
     for (const res of responses) expect(res.body).not.toContain(TEST_TOKEN);
     expect(t.log.output()).not.toContain(TEST_TOKEN);
     const payloads = t.db.prepare<[], string>('SELECT payload FROM events').pluck().all();
-    expect(payloads).toHaveLength(2);
+    expect(payloads).toHaveLength(1);
     for (const payload of payloads) {
       expect(payload).not.toContain(TEST_TOKEN);
       expect(payload).not.toContain('token');

@@ -35,7 +35,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     bodyLimit: BODY_LIMIT_BYTES,
     // X-Forwarded-For is honoured only when the direct peer is our reverse proxy.
     trustProxy: deps.config.server.trustedProxy ?? false,
-    // A HEAD request would run the GET alert handler and store an event.
+    // Only the health checks are GET routes; no HEAD variants are needed.
     exposeHeadRoutes: false,
   });
 
