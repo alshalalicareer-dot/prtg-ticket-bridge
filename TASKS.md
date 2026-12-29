@@ -4,6 +4,7 @@
 
 - [x] Stack: Node.js 24 LTS + TypeScript + Fastify + SQLite (2026-12-19)
 - [x] Ticketing system: in-house (Node.js / Next.js), owned by our team
+- [x] PRTG version: PRTG 2025 is the approved baseline (2026-12-29); end-to-end tested: down creates a ticket, repeat-down comments, up resolves
 - [x] Reliability: store-then-process (inbox + background worker with retries) instead of returning 502
 
 ## Open Decisions (blockers)
@@ -12,8 +13,8 @@
 - [ ] Ticket fields: priority, category, assignment group for switch outages
 - [ ] Hosting location for the API (VM, container, which network)
 - [ ] Keep PRTG email alerts on in parallel during pilot? (recommended: yes)
-- [ ] Confirm placeholder names in the installed PRTG's notification help
-- [ ] Confirm PRTG 2012 can complete a TLS handshake with the reverse proxy
+- [x] Placeholder names verified on PRTG 2025 (2026-12-29): a real alert (Simulate Error Status) passed validation and created a ticket; all 10 placeholders were substituted
+- [ ] Confirm PRTG 2025 connects to the bridge over HTTPS before go-live
 
 ## M0 - Foundations
 

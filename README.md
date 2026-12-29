@@ -18,9 +18,9 @@ Out of scope for Phase 1: other sensor types, other device classes, escalation/p
 
 ## Environment constraints
 
-- PRTG version: **2012-era release** (HTTP Action notification, no custom headers, no retries)
-- Auth therefore uses a shared token in the POST body + IP allowlist + HTTPS where possible
-- Because PRTG never retries, the bridge stores every alert first and does the ticketing work in the background with its own retries
+- PRTG version: **PRTG 2025** (approved baseline; Execute HTTP Action notification, no custom-header field seen in testing)
+- Auth therefore uses a shared token in the POST body + IP allowlist + HTTPS
+- We do not rely on PRTG retrying, so the bridge stores every alert first and does the ticketing work in the background with its own retries
 
 ## Development notes
 

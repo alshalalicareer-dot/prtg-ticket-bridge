@@ -31,7 +31,7 @@
 Generate a token with: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
 
 4. Reverse proxy:
-   - HTTPS. Confirm early that PRTG 2012 can complete the TLS handshake (it may only support TLS 1.0/1.1).
+   - HTTPS. Before go-live, confirm that PRTG 2025 connects to the bridge over HTTPS.
    - Access log format **without the query string**, so a token sent by GET is never written down.
    - Body size limit 16 KB.
    - Forward to `127.0.0.1:8080` and set `X-Forwarded-For`.

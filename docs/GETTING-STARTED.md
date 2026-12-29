@@ -88,7 +88,7 @@ On the PRTG server, open a browser at `http://<this-pc-lan-ip>:8080/healthz`. Yo
 
 ### 4.4 PRTG notification templates
 
-Create two notifications of type **Execute HTTP Action**. Use method **POST** and the payload from [docs/prtg-setup.md](prtg-setup.md), section 1. The URL is `http://<this-pc-lan-ip>:8080/api/v1/prtg/alerts`.
+In PRTG go to **Setup → Account Settings → Notification Templates** and create two templates of type **Execute HTTP Action**. Use method **POST** and the payload from [docs/prtg-setup.md](prtg-setup.md), section 1. The URL is `http://<this-pc-lan-ip>:8080/api/v1/prtg/alerts`.
 
 | Template             | Payload difference |
 | -------------------- | ------------------ |
@@ -127,4 +127,4 @@ Watch the bridge window (JSON log lines) and the mock server window (one line pe
 
 ## 6. PRTG version note
 
-[docs/prtg-setup.md](prtg-setup.md) was written for PRTG 2012. This guide was tested against **PRTG 2025**, where the menu is called **Notification Templates** (the 2012 guide calls it Notifications). Check the placeholder names against the help page of your PRTG version, as the 2012 guide advises.
+This guide and [docs/prtg-setup.md](prtg-setup.md) target **PRTG 2025**, the approved version. The menu is **Setup → Account Settings → Notification Templates**. The placeholder names in prtg-setup.md are verified on PRTG 2025.

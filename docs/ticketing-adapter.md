@@ -15,7 +15,7 @@ PRTG (our network monitor) sends the bridge a notification when a switch stops a
 | Switch recovers                                  | add a resolution note and resolve the ticket         |
 | Down again within 2 minutes of recovering (flap) | reopen the same ticket instead of creating a new one |
 
-PRTG 2012 never retries a failed notification, so the bridge stores every alert first and calls your API from a background worker. If your API is down or slow, the bridge retries with backoff for about 30 minutes before giving up and flagging the alert for a person. **No alert is lost, but a duplicate ticket is the failure we most want to avoid**, and that depends on you (R2, R5 below).
+We do not rely on PRTG retrying a failed notification, so the bridge stores every alert first and calls your API from a background worker. If your API is down or slow, the bridge retries with backoff for about 30 minutes before giving up and flagging the alert for a person. **No alert is lost, but a duplicate ticket is the failure we most want to avoid**, and that depends on you (R2, R5 below).
 
 **Load is tiny.** One worker, one call at a time. A normal outage is 2 calls to open (find, then create), then 1 per repeat, then 1 to resolve. A 50-switch outage is roughly 100 calls, spread over seconds.
 

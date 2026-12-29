@@ -8,11 +8,11 @@ info:
 
     **Store, then process.** `POST /api/v1/prtg/alerts` only authenticates, validates and stores
     the event, then answers `202` within milliseconds. Ticket work happens afterwards in a
-    background worker with its own retries, because PRTG 2012 can neither send custom headers
-    nor retry. The ticket outcome is therefore **not** part of the HTTP response; it is recorded
+    background worker with its own retries, because PRTG 2025 has no custom-header field (seen
+    in testing) and we do not rely on PRTG retrying. The ticket outcome is therefore **not** part of the HTTP response; it is recorded
     per event and visible in the logs and via `/healthz/queue`.
 
-    **Authentication.** PRTG 2012 cannot send headers, so the shared secret travels as the
+    **Authentication.** PRTG 2025 has no custom-header field, so the shared secret travels as the
     `token` parameter: in the request body (preferred) or in the query string (fallback; it can
     end up in proxy logs, so the reverse proxy must not log query strings). Two tokens can be
     valid at once to allow rotation. A missing or wrong token gives `401`.
