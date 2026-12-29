@@ -19,7 +19,7 @@ PRTG server ──(HTTP Action)──> Reverse proxy ──> Ticket Bridge API �
                                                         In-house ticketing system API
 ```
 
-The API never calls the ticketing system while PRTG is waiting. It stores the event durably and answers at once. A background worker does the ticketing calls and retries on failure. PRTG 2012 never retries, so this is the only way to make sure no alert is lost.
+The API never calls the ticketing system while PRTG is waiting. It stores the event durably and answers at once. A background worker does the ticketing calls and retries on failure. We do not rely on PRTG retrying a failed notification, so storing first is how we make sure no alert is lost.
 
 ## Components
 
@@ -83,8 +83,8 @@ States: `NONE` (no row), `OPEN`, `RESOLVED`.
 
 | Control            | Detail                                                                                                                                                                                                                                   |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Transport          | HTTPS at the reverse proxy. PRTG 2012 may only support TLS 1.0/1.1; verify during M4. If PRTG cannot reach TLS 1.2, place the bridge on an isolated network segment reachable only from the PRTG server.                                 |
-| Authentication     | Shared token in the POST body (preferred) or query string. Compared in constant time against SHA-256 hashes. Two tokens may be valid at once to allow rotation without downtime.                                                         |
+| Transport          | HTTPS at the reverse proxy. Before go-live, confirm that PRTG 2025 connects to the bridge over HTTPS.                                                                                                                                    |
+| Authentication     | Shared token in the POST body only (the query string is not read). Compared in constant time against SHA-256 hashes. Two tokens may be valid at once to allow rotation without downtime.                                                 |
 | Source restriction | IP allowlist (PRTG server only) at the firewall **and** in the app. The client IP is taken from `X-Forwarded-For` only when the direct peer is the trusted proxy; otherwise the socket address is used, so the header cannot be spoofed. |
 | Input handling     | Strict schema, field length limits, 16 KB body limit, unknown `event` rejected. PRTG text is treated as untrusted and escaped before it goes into a ticket.                                                                              |
 | Secrets            | Token never logged (logger redaction + proxy logs without query strings). Ticketing credentials come from environment variables only.                                                                                                    |

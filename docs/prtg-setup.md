@@ -1,10 +1,14 @@
 # PRTG Setup (for Infrastructure)
 
-Applies to the installed PRTG 2012-era version. **Before starting, open the notification help page in the PRTG web UI and confirm the placeholder names below match.** Adjust if they differ.
+Applies to **PRTG 2025**, the approved version. The placeholder names below are **verified on PRTG 2025 (2026-12-29)**: a real alert (Simulate Error Status) passed the bridge's validation and created a ticket, and the bridge rejects any literal `%placeholder`, so all 10 were substituted.
 
-## 1. Create notifications
+## 1. Create notification templates
 
-Setup -> Account Settings -> Notifications -> Add new notification. Type: **Execute HTTP Action**.
+Setup -> Account Settings -> Notification Templates -> add a new template. Type: **Execute HTTP Action**.
+
+The Execute HTTP Action template offers these fields: URL, SNI Handling, HTTP Method (GET/POST/PUT/PATCH), Payload and HTTP Version. There is no custom-header field, so the token stays in the POST body.
+
+On every template set **Summarization method** to **Always notify immediately, never summarize**, otherwise PRTG may combine several alerts into one call.
 
 ### Notification A: `Ticket-Bridge-Down`
 
@@ -20,13 +24,15 @@ token=<SHARED_TOKEN>&event=down&sensor_id=%sensorid&device_id=%deviceid&device_n
 
 Same as A, but `event=up`.
 
-Use POST whenever possible. Only if POST payload is not supported in this version, use GET with the same parameters in the URL query string, and tell the bridge team: the reverse proxy must then be confirmed to log URLs without the query string, because the token is in it.
+Use POST only. The bridge does not accept GET and does not read the query string, so the token must be in the payload, never in the URL.
 
-The bridge replies `202 Accepted` within milliseconds and creates the ticket in the background, so the PRTG notification log shows success even while the ticketing system is briefly down. The bridge retries on its own.
+The bridge replies `202 Accepted` within milliseconds and creates the ticket in the background, so the PRTG notification log shows success even while the ticketing system is briefly down. We do not rely on PRTG retrying a failed notification; the bridge retries on its own.
 
-### TLS check (do this first)
+### HTTPS check (before go-live)
 
-PRTG 2012 runs on an older .NET version and may only support TLS 1.0/1.1. Before configuring the notifications, add an HTTP sensor for `https://<bridge-host>/healthz` on the **local probe** (it runs on the core server, which is also where notifications are sent from) and confirm it goes green. Keep this sensor afterwards for monitoring. If the handshake fails, contact the bridge team: the fallback is a private network segment, not weakening TLS for everyone.
+Production uses HTTPS. Confirm that PRTG 2025 connects to the bridge over HTTPS: add an HTTP sensor for `https://<bridge-host>/healthz` on the **local probe** (it runs on the core server, which is also where notifications are sent from) and confirm it goes green. Keep this sensor afterwards for monitoring.
+
+PRTG tries HTTPS first. If the template URL is plain `http://`, the PRTG log shows SSL errors and then falls back to "[Unsecure] HTTP". Those SSL errors in production mean the bridge is not serving HTTPS: fix that, do not accept the fallback.
 
 ## 2. Attach triggers (on the switches group)
 
@@ -53,9 +59,12 @@ Set each access switch's parent dependency to its uplink/core device so a core f
 
 ## 5. Test
 
-1. Use a test switch or the PRTG "Send test notification" feature.
-2. Check the bridge logs for the request and the ticketing system for the ticket. A `400` with "unreplaced placeholder" means a placeholder name differs in this PRTG version.
-3. Pause the sensor / simulate recovery; confirm the ticket resolves.
+1. Use a test switch or a simulated error status. (The "Send test notification" button sends the raw `%placeholders` unfilled, so a `400` there is expected; see `GETTING-STARTED.md`.)
+2. Check the bridge logs for the request and the ticketing system for the ticket. A `400` with "unreplaced placeholder" on a real alert means a placeholder name differs in this PRTG version.
+3. Stay down past the repeat interval and confirm a comment is added to the same ticket.
+4. Resume the sensor / simulate recovery; confirm the ticket resolves.
+
+This down, repeat-down, up sequence was tested end to end on PRTG 2025 (ticket created, comment added, ticket resolved).
 
 ## 6. Keep in parallel during pilot
 
@@ -65,6 +74,6 @@ Leave the existing email notification on the same triggers until the pilot is re
 
 - [ ] Token stored only in the notification config
 - [ ] Bridge firewall allows only the PRTG server IP
-- [ ] HTTPS enabled, or bridge on a private segment if TLS is not possible
+- [ ] HTTPS enabled, and PRTG 2025 confirmed to connect over HTTPS
 - [ ] POST used (not GET), so the token is not in the URL
 - [ ] PRTG HTTP sensors added on `/healthz` and `/healthz/queue`

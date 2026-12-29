@@ -1,4 +1,4 @@
-openapi: 3.0.3
+﻿openapi: 3.0.3
 info:
   title: PRTG Ticket Bridge API
   version: 1.0.0
@@ -8,14 +8,13 @@ info:
 
     **Store, then process.** `POST /api/v1/prtg/alerts` only authenticates, validates and stores
     the event, then answers `202` within milliseconds. Ticket work happens afterwards in a
-    background worker with its own retries, because PRTG 2012 can neither send custom headers
-    nor retry. The ticket outcome is therefore **not** part of the HTTP response; it is recorded
+    background worker with its own retries, because PRTG 2025 has no custom-header field (seen
+    in testing) and we do not rely on PRTG retrying. The ticket outcome is therefore **not** part of the HTTP response; it is recorded
     per event and visible in the logs and via `/healthz/queue`.
 
-    **Authentication.** PRTG 2012 cannot send headers, so the shared secret travels as the
-    `token` parameter: in the request body (preferred) or in the query string (fallback; it can
-    end up in proxy logs, so the reverse proxy must not log query strings). Two tokens can be
-    valid at once to allow rotation. A missing or wrong token gives `401`.
+    **Authentication.** PRTG 2025 has no custom-header field, so the shared secret travels as the
+    `token` field in the POST body. The query string is not read. Two tokens can be valid at
+    once to allow rotation. A missing or wrong token gives `401`.
 
     **Source restriction.** The caller's IP must be in `BRIDGE_ALLOWED_IPS`, otherwise `403`.
     This applies to every endpoint, including the health checks. The health checks need no token.
@@ -61,17 +60,17 @@ paths:
       operationId: receiveAlert
       summary: Receive one PRTG alert
       description: |
-        Authenticates, validates and stores the alert, then replies `202`. Preferred method.
-        Parameters may be sent in the body (form-encoded or JSON), in the query string, or both;
-        when a name appears in both, the body wins. Unknown parameters are ignored. Text values
-        are trimmed. A value that still contains an unreplaced PRTG placeholder (for example
-        `%sensorid`) is rejected with `400`, because it means the PRTG notification is
-        misconfigured.
-      security:
-        - sharedToken: []
-        - {}
+        Authenticates, validates and stores the alert, then replies `202`. `POST` is the only
+        method: every parameter, including `token`, must be in the body (form-encoded or JSON).
+        The query string is ignored, so a token sent in the URL gives `401`. Unknown parameters
+        are ignored. Text values are trimmed. A value that still contains an unreplaced PRTG
+        placeholder (for example `%sensorid`) is rejected with `400`, because it means the PRTG
+        notification is misconfigured.
+
+        Authentication is the `token` field in the body, which no OpenAPI security scheme can
+        express, so it is documented here and in the `AlertRequest` schema.
       requestBody:
-        required: false
+        required: true
         description: Maximum 16 KB.
         content:
           application/x-www-form-urlencoded:
@@ -111,85 +110,6 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    get:
-      tags: [Alerts]
-      operationId: receiveAlertGet
-      summary: Receive one PRTG alert (GET fallback)
-      description: |
-        For PRTG builds whose HTTP Action cannot POST. Same behaviour as `POST`, with every
-        parameter in the query string. **Prefer POST**: a token in the URL can end up in proxy
-        and server logs.
-      security:
-        - sharedToken: []
-      parameters:
-        - name: event
-          in: query
-          required: true
-          schema:
-            $ref: '#/components/schemas/EventType'
-        - name: sensor_id
-          in: query
-          required: true
-          schema:
-            $ref: '#/components/schemas/Id'
-        - name: device_id
-          in: query
-          required: true
-          schema:
-            $ref: '#/components/schemas/Id'
-        - name: device_name
-          in: query
-          required: true
-          schema:
-            type: string
-            maxLength: 255
-        - name: host
-          in: query
-          required: true
-          schema:
-            type: string
-            maxLength: 255
-        - name: sensor_name
-          in: query
-          schema:
-            type: string
-            maxLength: 255
-        - name: status
-          in: query
-          schema:
-            type: string
-            maxLength: 255
-        - name: message
-          in: query
-          schema:
-            type: string
-            maxLength: 2000
-        - name: event_time
-          in: query
-          schema:
-            type: string
-            maxLength: 64
-        - name: group
-          in: query
-          schema:
-            type: string
-            maxLength: 255
-        - name: probe
-          in: query
-          schema:
-            type: string
-            maxLength: 255
-      responses:
-        '202':
-          $ref: '#/components/responses/Accepted'
-        '400':
-          $ref: '#/components/responses/InvalidParameter'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
   /healthz:
@@ -290,16 +210,6 @@ paths:
                   value:
                     status: unavailable
 components:
-  securitySchemes:
-    sharedToken:
-      type: apiKey
-      in: query
-      name: token
-      description: |
-        Shared secret in the `token` query parameter. `POST` may instead (preferably) carry it as a
-        `token` field in the body, which no OpenAPI security scheme can express; if both are given,
-        the body wins. Missing or wrong gives `401`. Prefer the body: a token in the URL can end up in
-        proxy and server logs.
   headers:
     RequestId:
       description: Correlates the response with the bridge logs.
@@ -321,10 +231,9 @@ components:
           minimum: 0
     AlertRequest:
       type: object
-      required: [event, sensor_id, device_id, device_name, host]
+      required: [token, event, sensor_id, device_id, device_name, host]
       description: |
-        `token` is also required, either here or in the query string. Which PRTG placeholder fills
-        which field is listed in `docs/prtg-setup.md`.
+        Which PRTG placeholder fills which field is listed in `docs/prtg-setup.md`.
       properties:
         token:
           type: string

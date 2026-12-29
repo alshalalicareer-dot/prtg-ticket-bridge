@@ -6,11 +6,11 @@ A machine-readable version of this contract is in [`openapi.yaml`](openapi.yaml)
 
 Receives one PRTG alert, stores it, and replies at once. Ticket work happens afterwards in the background (see `architecture.md`).
 
-`GET` with the same parameters in the query string is also accepted, as a fallback for PRTG builds whose HTTP Action cannot POST. Prefer POST: a token in the URL can end up in proxy and server logs.
+`POST` is the only method. Every parameter, including the token, goes in the body; the query string is not read. Other methods on this path get `404`. A token in the URL would end up in proxy and server logs, so it is deliberately not accepted.
 
 ### Authentication
 
-- Shared token in the `token` parameter (body or query string). Missing or wrong -> `401`.
+- Shared token in the `token` field of the body. Missing or wrong (including a token sent only in the query string) -> `401`.
 - Source IP must be in `BRIDGE_ALLOWED_IPS` -> otherwise `403`.
 
 ### Parameters
@@ -30,7 +30,7 @@ Receives one PRTG alert, stores it, and replies at once. Ticket work happens aft
 | `group`       | no       | `%group`                  | 255        |                                                      |
 | `probe`       | no       | `%probe`                  | 255        |                                                      |
 
-- Accepted content types: `application/x-www-form-urlencoded`, `application/json`, or query string only.
+- Accepted content types: `application/x-www-form-urlencoded`, or `application/json`.
 - Maximum body size: 16 KB.
 - Unknown parameters are ignored.
 - Text is trimmed. A value that still holds an unreplaced placeholder (e.g. `%sensorid`) is rejected with `400`, because it means the notification is misconfigured.

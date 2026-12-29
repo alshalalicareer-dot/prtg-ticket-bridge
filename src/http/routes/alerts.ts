@@ -18,24 +18,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Query string plus body; body values win. Spread copies own properties only and never
- * invokes the __proto__ setter, so a crafted key cannot change the prototype.
+ * Input comes from the body only: the query string is never read, so a token sent in a URL
+ * is not accepted. Spread copies own properties only and never invokes the __proto__ setter,
+ * so a crafted key cannot change the prototype.
  */
 function collectInput(request: FastifyRequest): Record<string, unknown> {
-  const query = isRecord(request.query) ? request.query : {};
   const body: unknown = request.body;
-  if (body === undefined || body === null) return { ...query };
+  if (body === undefined || body === null) return {};
   if (!isRecord(body)) throw new HttpError(400, 'Request body must be an object');
-  return { ...query, ...body };
+  return { ...body };
 }
 
 /**
- * POST (and GET fallback) /api/v1/prtg/alerts: authenticate, validate, store, reply 202.
+ * POST /api/v1/prtg/alerts: authenticate, validate, store, reply 202.
  * No ticketing work happens here (docs/architecture.md, "Store, then process").
  */
 export function registerAlertRoutes(app: FastifyInstance, options: AlertRouteOptions): void {
   app.route({
-    method: ['GET', 'POST'],
+    method: 'POST',
     url: ALERTS_PATH,
     handler: async (request, reply) => {
       const input = collectInput(request);
